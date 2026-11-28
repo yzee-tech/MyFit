@@ -40,12 +40,11 @@ test('signed in, "/" is redirected to /dashboard with a 302, after one look at t
 	expect(calls()).toBe(1);
 });
 
-test('the data request of "/" (a client navigation) gets what SvelteKit sends for a page redirect', async () => {
+test('the data request of "/" (a client navigation) gets the same 302: SvelteKit turns it into its JSON redirect', async () => {
 	const { event } = eventOf('/', { isDataRequest: true });
 	const response = await homeRedirect(event);
-	expect(response?.status).toBe(200);
-	expect(response?.headers.get('content-type')).toBe('application/json');
-	expect(await response?.text()).toBe('{"type":"redirect","location":"/dashboard"}');
+	expect(response?.status).toBe(302);
+	expect(response?.headers.get('location')).toBe('/dashboard');
 });
 
 test('?forceView keeps the landing page, for the page and for its data request', async () => {

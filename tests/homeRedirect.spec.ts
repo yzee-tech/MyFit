@@ -24,6 +24,8 @@ test('signed in, the data request of "/" answers the redirect SvelteKit sends fo
 	const response = await page.request.get(`/${DATA}`, { maxRedirects: 0 });
 	expect(response.status()).toBe(200);
 	expect(response.headers()['content-type']).toContain('application/json');
+	// Who is signed in decides it: a shared cache must never keep it
+	expect(response.headers()['cache-control']).toBe('private, no-store');
 	expect(await response.json()).toEqual({ type: 'redirect', location: '/dashboard' });
 });
 
