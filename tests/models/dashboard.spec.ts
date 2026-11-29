@@ -213,6 +213,31 @@ test.describe('Dashboard week strip: the saved checks', () => {
 		await expect(day(page, 3)).toHaveAttribute('data-done', 'false');
 		await expect.poll(() => savedWeekChecks(page, userId)).toEqual({ weekFrom: localDay(week.from), days: [2] });
 	});
+
+	test('Dashboard week strip: blocked storage still asks the server', async ({ page, userData }) => {
+		const userId = userData.userId;
+		const midday = new Date();
+		midday.setHours(12, 0, 0, 0);
+		await page.clock.setFixedTime(midday);
+		const week = sundayWeek(midday);
+		const monday = new Date(week.days[1]);
+		monday.setHours(7);
+		await seedWorkout(userId, monday);
+		// A phone where even reading the localStorage property throws: no saved checks, but the week must
+		// still be asked for. (Only the request is pinned: other startup code also touches storage, and
+		// what renders after that is its own question.)
+		await page.addInitScript(() => {
+			Object.defineProperty(window, 'localStorage', {
+				get() {
+					throw new DOMException('Access is denied', 'SecurityError');
+				}
+			});
+		});
+
+		const requested = page.waitForRequest(/\/trpc\/stats\.weekWorkoutTimes/, { timeout: 15000 });
+		await page.goto('/dashboard');
+		await requested;
+	});
 });
 
 /** The average brightness (0–255) of a box of the canvas, in CSS pixels from its top left */
