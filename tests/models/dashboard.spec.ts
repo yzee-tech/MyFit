@@ -68,9 +68,11 @@ test('Dashboard: this week Sunday to Saturday, a check on each day with a workou
 	await page.goto('/dashboard');
 	await expect(page.getByRole('heading', { level: 2 })).toHaveText('Dashboard');
 	await expect(page.getByTestId('week-strip')).toContainText('This week');
-	await expect(day(page, 1)).toHaveAttribute('data-done', 'true');
+	// A check never shows on a day after today, so Monday's and Thursday's only count once they've passed
+	const expected = [0, 1, 2, 3, 4, 5, 6].map((idx) => String((idx === 1 || idx === 4) && idx <= midday.getDay()));
+	await expect(day(page, 1)).toHaveAttribute('data-done', expected[1]);
 	const done = await Promise.all([0, 1, 2, 3, 4, 5, 6].map((idx) => day(page, idx).getAttribute('data-done')));
-	expect(done).toEqual(['false', 'true', 'false', 'false', 'true', 'false', 'false']);
+	expect(done).toEqual(expected);
 	// Today is marked; days show their date unless done; no count of workouts
 	await expect(day(page, midday.getDay())).toHaveAttribute('data-today', 'true');
 	await expect(page.locator('[data-today="true"]')).toHaveCount(1);
@@ -212,6 +214,42 @@ test.describe('Dashboard week strip: the saved checks', () => {
 		await expect(day(page, 2)).toHaveAttribute('data-done', 'true');
 		await expect(day(page, 3)).toHaveAttribute('data-done', 'false');
 		await expect.poll(() => savedWeekChecks(page, userId)).toEqual({ weekFrom: localDay(week.from), days: [2] });
+	});
+
+	test('Dashboard week strip: a check never shows on a day after today', async ({ page, userData }) => {
+		const userId = userData.userId;
+		// Pinned to a Wednesday midday, so Friday is later this week: a check there would look done before it is
+		const wednesday = new Date();
+		wednesday.setHours(12, 0, 0, 0);
+		wednesday.setDate(wednesday.getDate() - ((wednesday.getDay() + 7 - 3) % 7));
+		await page.clock.setFixedTime(wednesday);
+		const week = sundayWeek(wednesday);
+		const monday = new Date(week.days[1]);
+		monday.setHours(7);
+		const friday = new Date(week.days[5]);
+		friday.setHours(18);
+		await seedWorkout(userId, monday);
+		await seedWorkout(userId, friday);
+		// Both days are saved from the last open, and the server will say both too
+		await seedWeekChecks(page, userId, week.from, [1, 5]);
+
+		const held = await holdFirstResponse(page, /\/trpc\/stats\.weekWorkoutTimes/);
+		await page.goto('/dashboard');
+		await held.seen;
+		// Saved, with the answer still held: Monday shows, Friday does not
+		await expect(day(page, 1)).toHaveAttribute('data-done', 'true');
+		await expect(day(page, 5)).toHaveAttribute('data-done', 'false');
+
+		await held.release();
+		// Fresh: the same, and the save keeps what the server said (the strip hides it, the save stays true)
+		await expect(day(page, 1)).toHaveAttribute('data-done', 'true');
+		await expect(day(page, 5)).toHaveAttribute('data-done', 'false');
+		await expect
+			.poll(() => savedWeekChecks(page, userId))
+			.toEqual({
+				weekFrom: localDay(week.from),
+				days: [1, 5]
+			});
 	});
 });
 
