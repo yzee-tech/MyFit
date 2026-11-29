@@ -11,6 +11,15 @@ export type SavedWeekChecks = { weekFrom: string; days: number[] };
 
 type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
+/** The checks' storage, or null when even reading the localStorage property throws (storage blocked) */
+export function weekChecksStorage(): KeyValueStorage | null {
+	try {
+		return localStorage;
+	} catch {
+		return null;
+	}
+}
+
 /** local YYYY-MM-DD; never toISOString, which is UTC and can be the day before or after the phone's day */
 export function localDayKey(date: Date) {
 	const month = String(date.getMonth() + 1).padStart(2, '0');

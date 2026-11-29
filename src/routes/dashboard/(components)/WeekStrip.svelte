@@ -3,7 +3,7 @@
 	import { sundayWeek, sundayWeekDay } from '$lib/utils/stats';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
-	import { readWeekChecks, saveWeekChecks } from '../weekChecks';
+	import { readWeekChecks, saveWeekChecks, weekChecksStorage } from '../weekChecks';
 	import H3 from '$lib/components/ui/typography/H3.svelte';
 	import { SECTION_HEADING } from '../sectionHeading';
 	import CheckIcon from 'virtual:icons/lucide/check';
@@ -31,12 +31,7 @@
 		const userId = session?.user?.id ?? session?.userId;
 		// Even reading the localStorage property can throw (storage blocked): without the checks then, but the
 		// server must still be asked
-		let storage: Storage | null = null;
-		try {
-			storage = localStorage;
-		} catch {
-			storage = null;
-		}
+		const storage = weekChecksStorage();
 		if (userId && storage) {
 			const saved = readWeekChecks(storage, userId, thisWeek.from);
 			if (saved) doneDays = saved;
