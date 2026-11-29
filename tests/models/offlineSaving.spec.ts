@@ -514,3 +514,55 @@ test('a workout sent while the Workouts list is open shows in the list and the c
 	await expect(today).toHaveAttribute('data-done', 'true');
 	await expect(today).toContainText('Just sent');
 });
+
+/** Answers the sign-out request without ending the session, which this worker's other tests still use */
+async function stubSignOut(page: Page) {
+	await page.route('**/auth/signout', (route) => route.fulfill({ json: { url: '/' } }));
+}
+
+test('signing out on a phone whose storage refuses to be cleared still signs out, with no error', async ({ page }) => {
+	const errors: string[] = [];
+	page.on('pageerror', (error) => errors.push(error.message));
+	// Only clear() is blocked, so nothing else on the page is affected
+	await page.addInitScript(() => {
+		Storage.prototype.clear = function () {
+			throw new DOMException('Access is denied', 'SecurityError');
+		};
+	});
+	await stubSignOut(page);
+	await page.goto('/workouts');
+	await page.locator('[data-melt-dropdown-menu-trigger]:visible').last().click();
+	const signedOut = page.waitForRequest(
+		(request) => request.url().includes('/auth/signout') && request.method() === 'POST'
+	);
+	await page.getByRole('menuitem', { name: 'Logout' }).click();
+	await signedOut;
+	expect(errors).toEqual([]);
+});
+
+test('"Sign out anyway" with a workout waiting, on a phone whose storage refuses to be cleared, still signs out, with no error', async ({
+	page,
+	userData
+}) => {
+	const errors: string[] = [];
+	page.on('pageerror', (error) => errors.push(error.message));
+	await seedOutbox(page, [
+		waitingEntry(userData.userId, { state: 'refused', attempts: 1, lastError: 'Block not found' })
+	]);
+	await page.addInitScript(() => {
+		Storage.prototype.clear = function () {
+			throw new DOMException('Access is denied', 'SecurityError');
+		};
+	});
+	await stubSignOut(page);
+	await page.goto('/workouts');
+	await expect(page.getByTestId('outbox-card')).toHaveCount(1);
+	await page.locator('[data-melt-dropdown-menu-trigger]:visible').last().click();
+	await page.getByRole('menuitem', { name: 'Logout' }).click();
+	const signedOut = page.waitForRequest(
+		(request) => request.url().includes('/auth/signout') && request.method() === 'POST'
+	);
+	await page.getByTestId('sign-out-anyway').click();
+	await signedOut;
+	expect(errors).toEqual([]);
+});

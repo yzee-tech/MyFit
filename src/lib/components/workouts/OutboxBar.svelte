@@ -4,6 +4,7 @@
 	import ResponsiveDialog from '$lib/components/ResponsiveDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { waitedTooLong } from '$lib/utils/outbox';
+	import { clearAllStorage } from '$lib/utils/safeStorage';
 	import { workoutOutbox } from '$lib/workoutOutbox.svelte';
 	import { onMount } from 'svelte';
 	import SendIcon from 'virtual:icons/lucide/send';
@@ -63,7 +64,7 @@
 		data-testid="sign-out-anyway"
 		onclick={() => {
 			signOut();
-			localStorage.clear();
+			clearAllStorage();
 		}}
 		variant="destructive"
 	>

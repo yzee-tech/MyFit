@@ -2,6 +2,22 @@
 
 What changed in MyFit, newest first.
 
+## 2026-11-29: waiting workouts and sign-out no longer crash when the phone blocks storage
+
+### Fixed
+
+- Some phones block a website from keeping anything on them, and then even asking whether storage is there fails.
+  The list of workouts waiting to be sent (opening it, sending, Retry, Discard, Copy details) and signing out
+  could crash on those phones. They now carry on without storage: nothing waits, nothing is kept, and a workout
+  that can't be kept stays open with the usual "couldn't save" message. Signing out still signs out when the
+  phone won't clear its storage.
+
+### Changed
+
+- One shared check for "is the phone's storage available" (`src/lib/utils/safeStorage.ts`) now serves the waiting
+  list, sign-out and the dashboard's week strip, which dropped its own copy. Nothing changes on a phone that
+  allows storage, and nothing stored is changed.
+
 ## 2026-11-29: the dashboard's week checks show at once
 
 ### Changed

@@ -6,6 +6,7 @@
 import { browser } from '$app/environment';
 import { invalidate } from '$app/navigation';
 import { toast } from 'svelte-sonner';
+import { getStorage } from '$lib/utils/safeStorage';
 import { trpc } from '$lib/trpc/client';
 import type { RouterInputs } from '$lib/trpc/router';
 import {
@@ -50,7 +51,13 @@ function createWorkoutOutbox() {
 
 	function load() {
 		if (!browser) return;
-		const read = readOutbox(localStorage);
+		const storage = getStorage();
+		// Storage blocked: nothing can be waiting on this phone
+		if (!storage) {
+			all = [];
+			return;
+		}
+		const read = readOutbox(storage);
 		all = read.entries;
 		if (read.unreadable && !unreadableNoticeShown) {
 			unreadableNoticeShown = true;
@@ -67,6 +74,9 @@ function createWorkoutOutbox() {
 		if (trigger !== 'manual' && trigger !== 'beforeStart' && navigator.onLine === false) {
 			return { sent: 0, stillWaiting: mine.length };
 		}
+		const storage = getStorage();
+		// Storage blocked: nothing is kept on this phone, so nothing is waiting to be sent
+		if (!storage) return { sent: 0, stillWaiting: mine.length };
 		const account = userId;
 		sending = true;
 		let sent = 0;
@@ -74,7 +84,7 @@ function createWorkoutOutbox() {
 		try {
 			const run = () =>
 				runOutbox({
-					storage: localStorage,
+					storage,
 					userId: account,
 					trigger,
 					onChange: (entries) => (all = entries),
@@ -148,10 +158,12 @@ function createWorkoutOutbox() {
 		load,
 		/** Puts a finished workout on the list; false if the phone wouldn't keep it: then it must stay where it is */
 		add(entry: OutboxEntry): boolean {
-			if (!browser) return false;
-			const stored = readOutbox(localStorage).entries.filter((existing) => existing.clientId !== entry.clientId);
+			const storage = browser ? getStorage() : null;
+			// Storage blocked: the phone won't keep it, so it must stay where it is
+			if (!storage) return false;
+			const stored = readOutbox(storage).entries.filter((existing) => existing.clientId !== entry.clientId);
 			const next = [...stored, entry];
-			if (!writeOutbox(localStorage, next)) return false;
+			if (!writeOutbox(storage, next)) return false;
 			all = next;
 			// A first try after the first pause (5 s): a send whose answer was lost, with the connection fine, shouldn't
 			// wait for the minute's timer. A phone with no connection skips it
@@ -161,21 +173,28 @@ function createWorkoutOutbox() {
 		send,
 		/** Another try for a refused or waiting one, now */
 		async retry(clientId: string) {
-			const next = readOutbox(localStorage).entries.map((entry) =>
+			const storage = getStorage();
+			if (!storage) return send('manual');
+			const next = readOutbox(storage).entries.map((entry) =>
 				entry.clientId === clientId
 					? { ...entry, state: 'waiting' as const, attempts: 0, lastAttemptAt: null, lastError: null }
 					: entry
 			);
-			if (writeOutbox(localStorage, next)) all = next;
+			if (writeOutbox(storage, next)) all = next;
 			return send('manual');
 		},
 		discard(clientId: string) {
-			const next = readOutbox(localStorage).entries.filter((entry) => entry.clientId !== clientId);
-			if (writeOutbox(localStorage, next)) all = next;
+			const storage = getStorage();
+			if (!storage) return;
+			const next = readOutbox(storage).entries.filter((entry) => entry.clientId !== clientId);
+			if (writeOutbox(storage, next)) all = next;
 		},
 		/** The workout as text to retype; on a phone that won't copy, the text itself (to show) */
 		async copyDetails(clientId: string): Promise<{ copied: boolean; text: string }> {
-			const entry = readOutbox(localStorage).entries.find((candidate) => candidate.clientId === clientId);
+			const storage = getStorage();
+			const entry = storage
+				? readOutbox(storage).entries.find((candidate) => candidate.clientId === clientId)
+				: undefined;
 			const text = entry ? workoutSummaryText(entry) : '';
 			try {
 				await navigator.clipboard.writeText(text);

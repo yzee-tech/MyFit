@@ -5,6 +5,7 @@
 	import SettingsIcon from 'virtual:icons/lucide/settings';
 	import LogoutIcon from 'virtual:icons/lucide/log-out';
 	import { workoutOutbox } from '$lib/workoutOutbox.svelte';
+	import { clearAllStorage } from '$lib/utils/safeStorage';
 
 	function logOut() {
 		// Workouts waiting to be sent would be cleared with everything else here: ask first
@@ -13,7 +14,7 @@
 			return;
 		}
 		signOut();
-		localStorage.clear();
+		clearAllStorage();
 	}
 </script>
 
