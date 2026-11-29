@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { trpc } from '$lib/trpc/client';
 	import { sundayWeek, sundayWeekDay } from '$lib/utils/stats';
+	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
+	import { readWeekChecks, saveWeekChecks } from '../weekChecks';
 	import H3 from '$lib/components/ui/typography/H3.svelte';
 	import { SECTION_HEADING } from '../sectionHeading';
 	import CheckIcon from 'virtual:icons/lucide/check';
@@ -22,13 +24,24 @@
 		const thisWeek = sundayWeek(now);
 		week = thisWeek;
 		today = now.getDay();
+		// The saved checks (this account's, this week's only) show at once, then the server is asked as early as
+		// the strip mounts. Not earlier (module scope): this script also runs on the server, where trpc() throws
+		// without a load event, so every server-drawn dashboard would fail
+		const session = $page.data.session as { user?: { id?: string }; userId?: string } | null | undefined;
+		const userId = session?.user?.id ?? session?.userId;
+		if (userId) {
+			const saved = readWeekChecks(localStorage, userId, thisWeek.from);
+			if (saved) doneDays = saved;
+		}
 		try {
 			const times = await trpc().stats.weekWorkoutTimes.query({ from: thisWeek.from, to: thisWeek.to });
-			doneDays = new Set(
+			const days = new Set(
 				times.map((at) => sundayWeekDay(new Date(at), thisWeek)).filter((day): day is number => day !== null)
 			);
+			doneDays = days;
+			if (userId) saveWeekChecks(localStorage, userId, thisWeek.from, days);
 		} catch {
-			// Just the week, without checks
+			// Just the week, with the saved checks if there were any
 		}
 	});
 </script>
