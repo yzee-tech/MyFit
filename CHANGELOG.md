@@ -12,6 +12,8 @@ What changed in MyFit, newest first.
   database that was asleep can still take a few seconds to answer; the saved checks simply show meanwhile. The
   save is per account and per week, so another account's or last week's checks never show, and an app update
   clears it, which means one ordinary load.
+- A check never shows on a day after today: a remembered or wrongly dated workout later in the week shows the
+  dimmed date instead of a check until the day comes.
 
 ## 2026-11-28: a lighter first launch, and more time for a sleeping database
 

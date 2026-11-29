@@ -55,7 +55,8 @@
 		{#if week}
 			<div class="grid grid-cols-7">
 				{#each week.days as day, idx}
-					{@const done = doneDays.has(idx)}
+					<!-- A check never shows on a day after today (saved or wrongly dated): the dimmed date shows instead -->
+					{@const done = doneDays.has(idx) && idx <= today}
 					{@const isToday = idx === today}
 					<div
 						class="flex flex-col items-center gap-0.5"
