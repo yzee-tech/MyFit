@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { trpc } from '$lib/trpc/client';
 	import { sundayWeek, sundayWeekDay } from '$lib/utils/stats';
+	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
+	import { readWeekChecks, saveWeekChecks, weekChecksStorage } from '../weekChecks';
 	import H3 from '$lib/components/ui/typography/H3.svelte';
 	import { SECTION_HEADING } from '../sectionHeading';
 	import CheckIcon from 'virtual:icons/lucide/check';
@@ -22,13 +24,27 @@
 		const thisWeek = sundayWeek(now);
 		week = thisWeek;
 		today = now.getDay();
+		// The saved checks (this account's, this week's only) show at once, then the server is asked as early as
+		// the strip mounts. Not earlier (module scope): this script also runs on the server, where trpc() throws
+		// without a load event, so every server-drawn dashboard would fail
+		const session = $page.data.session as { user?: { id?: string }; userId?: string } | null | undefined;
+		const userId = session?.user?.id ?? session?.userId;
+		// Even reading the localStorage property can throw (storage blocked): without the checks then, but the
+		// server must still be asked
+		const storage = weekChecksStorage();
+		if (userId && storage) {
+			const saved = readWeekChecks(storage, userId, thisWeek.from);
+			if (saved) doneDays = saved;
+		}
 		try {
 			const times = await trpc().stats.weekWorkoutTimes.query({ from: thisWeek.from, to: thisWeek.to });
-			doneDays = new Set(
+			const days = new Set(
 				times.map((at) => sundayWeekDay(new Date(at), thisWeek)).filter((day): day is number => day !== null)
 			);
+			doneDays = days;
+			if (userId && storage) saveWeekChecks(storage, userId, thisWeek.from, days);
 		} catch {
-			// Just the week, without checks
+			// Just the week, with the saved checks if there were any
 		}
 	});
 </script>
@@ -39,7 +55,8 @@
 		{#if week}
 			<div class="grid grid-cols-7">
 				{#each week.days as day, idx}
-					{@const done = doneDays.has(idx)}
+					<!-- A check never shows on a day after today (saved or wrongly dated): the dimmed date shows instead -->
+					{@const done = doneDays.has(idx) && idx <= today}
 					{@const isToday = idx === today}
 					<div
 						class="flex flex-col items-center gap-0.5"

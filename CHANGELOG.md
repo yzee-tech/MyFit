@@ -2,6 +2,19 @@
 
 What changed in MyFit, newest first.
 
+## 2026-11-29: the dashboard's week checks show at once
+
+### Changed
+
+- The dashboard's "This week" strip keeps the week's checkmarks on the phone and shows them as soon as the
+  dashboard opens, instead of opening with empty circles every time. It still asks the server as early as the
+  strip appears and corrects the checks when the answer arrives, so they can be a moment out of date first. A
+  database that was asleep can still take a few seconds to answer; the saved checks simply show meanwhile. The
+  save is per account and per week, so another account's or last week's checks never show, and an app update
+  clears it, which means one ordinary load.
+- A check never shows on a day after today: a remembered or wrongly dated workout later in the week shows the
+  dimmed date instead of a check until the day comes.
+
 ## 2026-11-28: a lighter first launch, and more time for a sleeping database
 
 ### Changed
