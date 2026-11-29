@@ -112,6 +112,14 @@ test.beforeEach(async ({ userData }) => {
 	await prisma.workout.deleteMany({ where: { userId: userData.userId } });
 });
 
+/** A fixed Saturday at midday: its whole week is in the past, so saved checks can't fall after "today" */
+function lastSaturdayMidday() {
+	const saturday = new Date();
+	saturday.setHours(12, 0, 0, 0);
+	saturday.setDate(saturday.getDate() - ((saturday.getDay() + 1) % 7));
+	return saturday;
+}
+
 test.describe('Dashboard week strip: the saved checks', () => {
 	// The point of these tests is where the checks come from: localStorage first, then the server's answer.
 	// Block service workers, so a worker that starts controlling the page on a later navigation can never
@@ -123,8 +131,7 @@ test.describe('Dashboard week strip: the saved checks', () => {
 		userData
 	}) => {
 		const userId = userData.userId;
-		const midday = new Date();
-		midday.setHours(12, 0, 0, 0);
+		const midday = lastSaturdayMidday();
 		await page.clock.setFixedTime(midday);
 		const week = sundayWeek(midday);
 		const monday = new Date(week.days[1]);
@@ -149,10 +156,8 @@ test.describe('Dashboard week strip: the saved checks', () => {
 
 	test('Dashboard week strip: a new week does not show the saved checks', async ({ page, userData }) => {
 		const userId = userData.userId;
-		// Pinned to this Saturday at midday, then moved over the Sunday boundary
-		const saturday = new Date();
-		saturday.setHours(12, 0, 0, 0);
-		saturday.setDate(saturday.getDate() - ((saturday.getDay() + 1) % 7));
+		// Pinned to a Saturday at midday, then moved over the Sunday boundary
+		const saturday = lastSaturdayMidday();
 		await page.clock.setFixedTime(saturday);
 		const week = sundayWeek(saturday);
 		const friday = new Date(week.days[5]);
@@ -186,8 +191,7 @@ test.describe('Dashboard week strip: the saved checks', () => {
 
 	test('Dashboard week strip: an empty week is saved as empty', async ({ page, userData }) => {
 		const userId = userData.userId;
-		const midday = new Date();
-		midday.setHours(12, 0, 0, 0);
+		const midday = lastSaturdayMidday();
 		await page.clock.setFixedTime(midday);
 		const week = sundayWeek(midday);
 
@@ -199,8 +203,7 @@ test.describe('Dashboard week strip: the saved checks', () => {
 
 	test('Dashboard week strip: a failed request keeps the saved checks', async ({ page, userData }) => {
 		const userId = userData.userId;
-		const midday = new Date();
-		midday.setHours(12, 0, 0, 0);
+		const midday = lastSaturdayMidday();
 		await page.clock.setFixedTime(midday);
 		const week = sundayWeek(midday);
 		await seedWeekChecks(page, userId, week.from, [2]);
