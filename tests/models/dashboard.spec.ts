@@ -110,100 +110,109 @@ test.beforeEach(async ({ userData }) => {
 	await prisma.workout.deleteMany({ where: { userId: userData.userId } });
 });
 
-test('Dashboard week strip: saved checks show at once, then the fresh answer replaces them', async ({
-	page,
-	userData
-}) => {
-	const userId = userData.userId;
-	const midday = new Date();
-	midday.setHours(12, 0, 0, 0);
-	await page.clock.setFixedTime(midday);
-	const week = sundayWeek(midday);
-	const monday = new Date(week.days[1]);
-	monday.setHours(7);
-	await seedWorkout(userId, monday);
-	// The phone has Thursday saved from the last open; the server will say only Monday is done
-	await seedWeekChecks(page, userId, week.from, [4]);
+test.describe('Dashboard week strip: the saved checks', () => {
+	// The point of these tests is where the checks come from: localStorage first, then the server's answer.
+	// Block service workers, so a worker that starts controlling the page on a later navigation can never
+	// serve a cached tRPC answer past the held or aborted route (which would hang the hold, or fake the save)
+	test.use({ serviceWorkers: 'block' });
 
-	const held = await holdFirstResponse(page, /\/trpc\/stats\.weekWorkoutTimes/);
-	await page.goto('/dashboard');
-	await held.seen;
-	// The server's answer is still held back, so these checks come from the save
-	await expect(day(page, 4)).toHaveAttribute('data-done', 'true');
-	await expect(day(page, 1)).toHaveAttribute('data-done', 'false');
+	test('Dashboard week strip: saved checks show at once, then the fresh answer replaces them', async ({
+		page,
+		userData
+	}) => {
+		const userId = userData.userId;
+		const midday = new Date();
+		midday.setHours(12, 0, 0, 0);
+		await page.clock.setFixedTime(midday);
+		const week = sundayWeek(midday);
+		const monday = new Date(week.days[1]);
+		monday.setHours(7);
+		await seedWorkout(userId, monday);
+		// The phone has Thursday saved from the last open; the server will say only Monday is done
+		await seedWeekChecks(page, userId, week.from, [4]);
 
-	await held.release();
-	// The fresh answer replaces them, on screen and in the save
-	await expect(day(page, 1)).toHaveAttribute('data-done', 'true');
-	await expect(day(page, 4)).toHaveAttribute('data-done', 'false');
-	await expect.poll(() => savedWeekChecks(page, userId)).toEqual({ weekFrom: localDay(week.from), days: [1] });
-});
+		const held = await holdFirstResponse(page, /\/trpc\/stats\.weekWorkoutTimes/);
+		await page.goto('/dashboard');
+		await held.seen;
+		// The server's answer is still held back, so these checks come from the save
+		await expect(day(page, 4)).toHaveAttribute('data-done', 'true');
+		await expect(day(page, 1)).toHaveAttribute('data-done', 'false');
 
-test('Dashboard week strip: a new week does not show the saved checks', async ({ page, userData }) => {
-	const userId = userData.userId;
-	// Pinned to this Saturday at midday, then moved over the Sunday boundary
-	const saturday = new Date();
-	saturday.setHours(12, 0, 0, 0);
-	saturday.setDate(saturday.getDate() - ((saturday.getDay() + 1) % 7));
-	await page.clock.setFixedTime(saturday);
-	const week = sundayWeek(saturday);
-	const friday = new Date(week.days[5]);
-	friday.setHours(18);
-	await seedWorkout(userId, friday);
+		await held.release();
+		// The fresh answer replaces them, on screen and in the save
+		await expect(day(page, 1)).toHaveAttribute('data-done', 'true');
+		await expect(day(page, 4)).toHaveAttribute('data-done', 'false');
+		await expect.poll(() => savedWeekChecks(page, userId)).toEqual({ weekFrom: localDay(week.from), days: [1] });
+	});
 
-	await page.goto('/dashboard');
-	await expect(day(page, 5)).toHaveAttribute('data-done', 'true');
-	// The week is saved by now; cross into the next week
-	const nextSunday = new Date(week.to);
-	nextSunday.setHours(12);
-	await page.clock.setFixedTime(nextSunday);
+	test('Dashboard week strip: a new week does not show the saved checks', async ({ page, userData }) => {
+		const userId = userData.userId;
+		// Pinned to this Saturday at midday, then moved over the Sunday boundary
+		const saturday = new Date();
+		saturday.setHours(12, 0, 0, 0);
+		saturday.setDate(saturday.getDate() - ((saturday.getDay() + 1) % 7));
+		await page.clock.setFixedTime(saturday);
+		const week = sundayWeek(saturday);
+		const friday = new Date(week.days[5]);
+		friday.setHours(18);
+		await seedWorkout(userId, friday);
 
-	const held = await holdFirstResponse(page, /\/trpc\/stats\.weekWorkoutTimes/);
-	await page.goto('/dashboard');
-	await held.seen;
-	// The answer is still held back: last week's save must not show, not even for a moment
-	for (const idx of [0, 1, 2, 3, 4, 5, 6]) await expect(day(page, idx)).toHaveAttribute('data-done', 'false');
-	await expect(day(page, 0)).toHaveAttribute('data-today', 'true');
+		await page.goto('/dashboard');
+		await expect(day(page, 5)).toHaveAttribute('data-done', 'true');
+		// The week is saved by now; cross into the next week
+		const nextSunday = new Date(week.to);
+		nextSunday.setHours(12);
+		await page.clock.setFixedTime(nextSunday);
 
-	await held.release();
-	// No workouts this week: still no checks, and the new (empty) week is what gets saved
-	for (const idx of [0, 1, 2, 3, 4, 5, 6]) await expect(day(page, idx)).toHaveAttribute('data-done', 'false');
-	await expect
-		.poll(() => savedWeekChecks(page, userId))
-		.toEqual({
-			weekFrom: localDay(new Date(week.to)),
-			days: []
-		});
-});
+		const held = await holdFirstResponse(page, /\/trpc\/stats\.weekWorkoutTimes/);
+		await page.goto('/dashboard');
+		await held.seen;
+		// The answer is still held back: last week's save must not show, not even for a moment
+		for (const idx of [0, 1, 2, 3, 4, 5, 6]) await expect(day(page, idx)).toHaveAttribute('data-done', 'false');
+		await expect(day(page, 0)).toHaveAttribute('data-today', 'true');
 
-test('Dashboard week strip: an empty week is saved as empty', async ({ page, userData }) => {
-	const userId = userData.userId;
-	const midday = new Date();
-	midday.setHours(12, 0, 0, 0);
-	await page.clock.setFixedTime(midday);
-	const week = sundayWeek(midday);
+		await held.release();
+		// No workouts this week: still no checks, and the new (empty) week is what gets saved
+		for (const idx of [0, 1, 2, 3, 4, 5, 6]) await expect(day(page, idx)).toHaveAttribute('data-done', 'false');
+		await expect
+			.poll(() => savedWeekChecks(page, userId))
+			.toEqual({
+				weekFrom: localDay(new Date(week.to)),
+				days: []
+			});
+	});
 
-	await page.goto('/dashboard');
-	await expect(page.getByTestId('week-strip')).toContainText('This week');
-	// Saved even with nothing checked, or every open of a workout-less week would wait on the server again
-	await expect.poll(() => savedWeekChecks(page, userId)).toEqual({ weekFrom: localDay(week.from), days: [] });
-});
+	test('Dashboard week strip: an empty week is saved as empty', async ({ page, userData }) => {
+		const userId = userData.userId;
+		const midday = new Date();
+		midday.setHours(12, 0, 0, 0);
+		await page.clock.setFixedTime(midday);
+		const week = sundayWeek(midday);
 
-test('Dashboard week strip: a failed request keeps the saved checks', async ({ page, userData }) => {
-	const userId = userData.userId;
-	const midday = new Date();
-	midday.setHours(12, 0, 0, 0);
-	await page.clock.setFixedTime(midday);
-	const week = sundayWeek(midday);
-	await seedWeekChecks(page, userId, week.from, [2]);
-	await page.route(/\/trpc\/stats\.weekWorkoutTimes/, (route) => route.abort());
+		await page.goto('/dashboard');
+		await expect(page.getByTestId('week-strip')).toContainText('This week');
+		// Saved even with nothing checked, or every open of a workout-less week would wait on the server again
+		await expect.poll(() => savedWeekChecks(page, userId)).toEqual({ weekFrom: localDay(week.from), days: [] });
+	});
 
-	await page.goto('/dashboard');
-	await page.waitForRequest(/\/trpc\/stats\.weekWorkoutTimes/);
-	// The request failed: the saved checks stay on screen and in storage
-	await expect(day(page, 2)).toHaveAttribute('data-done', 'true');
-	await expect(day(page, 3)).toHaveAttribute('data-done', 'false');
-	await expect.poll(() => savedWeekChecks(page, userId)).toEqual({ weekFrom: localDay(week.from), days: [2] });
+	test('Dashboard week strip: a failed request keeps the saved checks', async ({ page, userData }) => {
+		const userId = userData.userId;
+		const midday = new Date();
+		midday.setHours(12, 0, 0, 0);
+		await page.clock.setFixedTime(midday);
+		const week = sundayWeek(midday);
+		await seedWeekChecks(page, userId, week.from, [2]);
+		await page.route(/\/trpc\/stats\.weekWorkoutTimes/, (route) => route.abort());
+
+		// Listening before the navigation: the request can fire the moment the strip mounts
+		const requested = page.waitForRequest(/\/trpc\/stats\.weekWorkoutTimes/);
+		await page.goto('/dashboard');
+		await requested;
+		// The request failed: the saved checks stay on screen and in storage
+		await expect(day(page, 2)).toHaveAttribute('data-done', 'true');
+		await expect(day(page, 3)).toHaveAttribute('data-done', 'false');
+		await expect.poll(() => savedWeekChecks(page, userId)).toEqual({ weekFrom: localDay(week.from), days: [2] });
+	});
 });
 
 /** The average brightness (0–255) of a box of the canvas, in CSS pixels from its top left */
