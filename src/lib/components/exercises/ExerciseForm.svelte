@@ -43,8 +43,14 @@
 		distanceUnit?: DistanceUnit | null;
 	};
 
-	/** One of the user's exercises, for "Already on your list" */
-	export type ExistingExercise = { id: string; name: string };
+	/** One of the user's exercises, for "Already on your list" and the custom muscle groups already in use */
+	export type ExistingExercise = {
+		id: string;
+		name: string;
+		targetMuscleGroup?: string;
+		customMuscleGroup?: string | null;
+		archived?: boolean;
+	};
 </script>
 
 <script lang="ts">
@@ -66,6 +72,7 @@
 	import {
 		canBeSecondaryMuscle,
 		canHaveSecondaryMuscles,
+		customMuscleNames,
 		MAX_SECONDARY_MUSCLES,
 		secondaryMusclesFor
 	} from '$lib/utils/muscleShares';
@@ -152,6 +159,16 @@
 		const typed = name.trim().toLowerCase();
 		if (initial || typed.length < 2) return [];
 		return existingExercises.filter((ex) => ex.name.toLowerCase().includes(typed)).slice(0, 5);
+	});
+
+	// The custom muscle groups already in use that fit what's typed (the exact name typed needs no suggestion)
+	const MAX_CUSTOM_MUSCLE_CHIPS = 8;
+	let customMuscleChips = $derived.by(() => {
+		if (targetMuscleGroup !== 'Custom') return [];
+		const typed = customMuscleGroup.trim();
+		return customMuscleNames(existingExercises)
+			.filter((used) => used !== typed && used.toLowerCase().includes(typed.toLowerCase()))
+			.slice(0, MAX_CUSTOM_MUSCLE_CHIPS);
 	});
 
 	// Built-in exercises to start from, when making a new one
@@ -343,6 +360,26 @@
 				required
 				bind:value={customMuscleGroup}
 			/>
+			{#if customMuscleChips.length > 0}
+				<div class="grid gap-1" data-testid="custom-muscle-chips">
+					<span class="text-xs font-medium">Your custom groups</span>
+					<div class="flex flex-wrap gap-1">
+						{#each customMuscleChips as used (used)}
+							<Button
+								class="h-7 px-2"
+								aria-label="Use custom muscle group {used}"
+								data-testid="custom-muscle-chip"
+								onclick={() => (customMuscleGroup = used)}
+								size="sm"
+								type="button"
+								variant="secondary"
+							>
+								{used}
+							</Button>
+						{/each}
+					</div>
+				</div>
+			{/if}
 		{/if}
 	</div>
 

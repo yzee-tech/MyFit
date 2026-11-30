@@ -299,6 +299,7 @@
 		{#if editOpen}
 			<ExerciseForm
 				initial={exercise}
+				existingExercises={allExercises}
 				measureLocked={data.workoutCount > 0}
 				onSubmit={saveDetails}
 				submitLabel="Save"

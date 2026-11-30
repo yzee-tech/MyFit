@@ -2,6 +2,19 @@
 
 What changed in MyFit, newest first.
 
+## 2026-11-30: your custom muscle groups are suggested
+
+### Added
+
+- Picking Custom as an exercise's muscle group now shows the custom group names you already use as buttons under
+  the "Custom muscle group" box. Tap one to fill the box instead of typing it again. They're listed most used
+  first, then alphabetically, at most 8, and they narrow as you type ("tva" still offers "TVA"; once the box holds
+  exactly a name, that name isn't offered again). It works the same on the Exercises page, in an exercise's own
+  Edit dialog, in Quick add's New exercise and in a routine's New exercise.
+- Every spelling you've used is offered as you entered it: "TVA" and "Tva" are two groups in the stats, so both
+  show. Nothing is merged or renamed, and what you type is never changed. Names that only a removed exercise
+  uses aren't offered.
+
 ## 2026-11-29: the week strip no longer guards against blocked storage
 
 ### Removed

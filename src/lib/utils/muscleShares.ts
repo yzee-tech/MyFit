@@ -132,6 +132,37 @@ export function muscleShares(exercise: ExerciseMuscles): {
 	return { muscles, areas };
 }
 
+/** What the custom muscle group suggestions read from an exercise */
+export type ExerciseCustomGroup = {
+	targetMuscleGroup?: string;
+	customMuscleGroup?: string | null;
+	archived?: boolean;
+};
+
+/** Case-blind first, then the exact spelling: the same order whatever order the exercises come in */
+function byNameThenSpelling(a: string, b: string): number {
+	const folded = (name: string) => name.toLowerCase();
+	if (folded(a) !== folded(b)) return folded(a) < folded(b) ? -1 : 1;
+	return a === b ? 0 : a < b ? -1 : 1;
+}
+
+/**
+ * The custom muscle group names already in use, to suggest on a new exercise: trimmed, every exact spelling kept
+ * (muscleShares counts sets under the exact string, so "TVA" and "Tva" are two groups), most used first, then
+ * alphabetical. Archived exercises' names are left out, as in the pickers; an exercise that isn't Custom has no group
+ */
+export function customMuscleNames(exercises: readonly ExerciseCustomGroup[]): string[] {
+	// A Map, not an object: a custom group can be named anything ("constructor", "__proto__")
+	const uses = new Map<string, number>();
+	for (const exercise of exercises) {
+		if (exercise.archived) continue;
+		if (exercise.targetMuscleGroup !== undefined && exercise.targetMuscleGroup !== 'Custom') continue;
+		const name = exercise.customMuscleGroup?.trim();
+		if (name) uses.set(name, (uses.get(name) ?? 0) + 1);
+	}
+	return [...uses.keys()].sort((a, b) => uses.get(b)! - uses.get(a)! || byNameThenSpelling(a, b));
+}
+
 /** A muscle group's name as shown, e.g. "Front delts", "Full body" (WholeBody shows as "Full body") */
 export function muscleGroupLabel(muscleGroup: string): string {
 	return convertCamelCaseToNormal(muscleGroup);
