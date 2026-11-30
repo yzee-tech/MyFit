@@ -6,5 +6,6 @@
 # The shard durations are in each run's job summary: move the letter if they drift apart. Keep the shards balanced
 # (within about 10% of each other): after a change that adds tests or slow tests, compare both shards' durations in
 # the run's job summary and move the letter (or a file) before the shards drift, or sharding saves nothing.
-tests/progression tests/guardrails tests/helpers tests/home tests/login tests/models/[^o-z]
-tests/models/[o-z]
+# Split by each file's time in the runs' logs (the letters need not be one range: a shard can take several).
+tests/progression tests/guardrails tests/helpers tests/home tests/login tests/models/[^o-z] tests/models/[r-s]
+tests/models/[o-q] tests/models/[t-z]
