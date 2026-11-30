@@ -2,6 +2,13 @@
 
 What changed in MyFit, newest first.
 
+## 2026-11-29: the week strip no longer guards against blocked storage
+
+### Removed
+
+- The dashboard's week strip reads the phone's storage directly again, without the extra check for a phone that
+  blocks storage, and the test for that check is gone. Nothing changes on a phone where storage works.
+
 ## 2026-11-29: the dashboard's week checks show at once
 
 ### Changed

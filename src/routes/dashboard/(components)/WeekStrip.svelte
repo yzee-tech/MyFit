@@ -3,7 +3,7 @@
 	import { sundayWeek, sundayWeekDay } from '$lib/utils/stats';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
-	import { readWeekChecks, saveWeekChecks, weekChecksStorage } from '../weekChecks';
+	import { readWeekChecks, saveWeekChecks } from '../weekChecks';
 	import H3 from '$lib/components/ui/typography/H3.svelte';
 	import { SECTION_HEADING } from '../sectionHeading';
 	import CheckIcon from 'virtual:icons/lucide/check';
@@ -29,11 +29,8 @@
 		// without a load event, so every server-drawn dashboard would fail
 		const session = $page.data.session as { user?: { id?: string }; userId?: string } | null | undefined;
 		const userId = session?.user?.id ?? session?.userId;
-		// Even reading the localStorage property can throw (storage blocked): without the checks then, but the
-		// server must still be asked
-		const storage = weekChecksStorage();
-		if (userId && storage) {
-			const saved = readWeekChecks(storage, userId, thisWeek.from);
+		if (userId) {
+			const saved = readWeekChecks(localStorage, userId, thisWeek.from);
 			if (saved) doneDays = saved;
 		}
 		try {
@@ -42,7 +39,7 @@
 				times.map((at) => sundayWeekDay(new Date(at), thisWeek)).filter((day): day is number => day !== null)
 			);
 			doneDays = days;
-			if (userId && storage) saveWeekChecks(storage, userId, thisWeek.from, days);
+			if (userId) saveWeekChecks(localStorage, userId, thisWeek.from, days);
 		} catch {
 			// Just the week, with the saved checks if there were any
 		}
