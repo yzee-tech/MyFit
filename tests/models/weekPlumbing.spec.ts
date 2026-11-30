@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '../fixtures';
 import { PrismaClient } from '@prisma/client';
+import { shiftBlockDate } from '../support/blockDates';
 import { createMesocycle, createTemplateExerciseSplit, pickRoutine, quickAdd } from './commonFunctions';
 
 const prisma = new PrismaClient();
@@ -9,8 +10,8 @@ const prisma = new PrismaClient();
 test.use({ timezoneId: 'Asia/Shanghai', serviceWorkers: 'block' });
 
 // Started Oct 20 at 18:00 Shanghai: on Oct 27 at 09:00 there it is the 8th day, but under 168 hours
-const STARTED = new Date('2026-10-20T10:00:00Z');
-const DAY_8 = new Date('2026-10-27T01:00:00Z');
+const STARTED = shiftBlockDate('2026-10-20T10:00:00Z');
+const DAY_8 = shiftBlockDate('2026-10-27T01:00:00Z');
 
 test('dashboard and start page: the 8th day of the block is Week 2, and the label follows the day when the app comes back to the front', async ({
 	page,
@@ -32,7 +33,7 @@ test('dashboard and start page: the 8th day of the block is Week 2, and the labe
 	await expect(page.getByText(/Week 2 of \d+/)).toBeVisible();
 
 	// Left open past midnight in Shanghai: the next day is still week 2, day 15 is week 3
-	await page.clock.setFixedTime(new Date('2026-11-03T01:00:00Z'));
+	await page.clock.setFixedTime(shiftBlockDate('2026-11-03T01:00:00Z'));
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 	await expect(page.getByText(/Week 3 of \d+/)).toBeVisible();
 });
@@ -78,7 +79,7 @@ test('an in-progress workout keeps its starting week after local midnight and re
 	});
 	await prisma.mesocycle.update({ where: { id: block.id }, data: { startDate: STARTED, endDate: null } });
 	// Last minute of day 7 in Shanghai: start in Week 1.
-	await page.clock.install({ time: new Date('2026-10-26T15:59:00Z') });
+	await page.clock.install({ time: shiftBlockDate('2026-10-26T15:59:00Z') });
 	await page.goto('/workouts/manage/start');
 	await expect(page.getByText(/Week 1 of \d+/)).toBeVisible();
 	await page.getByPlaceholder('Type here').fill('80');
@@ -579,7 +580,7 @@ for (const [label, time, week, deload] of [
 		});
 		const first = day.exercises[0];
 		const exercise = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: first.name } });
-		const done = new Date('2026-10-21T02:00:00Z');
+		const done = shiftBlockDate('2026-10-21T02:00:00Z');
 		await prisma.workout.create({
 			data: {
 				userId: userData.userId,
@@ -607,7 +608,7 @@ for (const [label, time, week, deload] of [
 				}
 			}
 		});
-		await page.clock.install({ time: new Date(time) });
+		await page.clock.install({ time: shiftBlockDate(time) });
 		await page.goto('/workouts/manage/start');
 		await expect(page.getByText(new RegExp(`Week ${week} of 6`))).toBeVisible();
 		await page.getByPlaceholder('Type here').fill('80');
