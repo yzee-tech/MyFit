@@ -174,26 +174,47 @@ test('a pickerâ€™s New exercise suggests them, and leaves the archived exerciseâ
 	await expect(form.getByLabel('Custom muscle group', { exact: true })).toHaveValue('Soleus');
 });
 
-test('the chips fit a phone: wrapped under the box, inside the screen', async ({ page, userData }) => {
+test('the chips fit a phone, a 57-character name included: wrapped under the box, inside the screen', async ({
+	page,
+	userData
+}) => {
 	await page.setViewportSize({ width: 390, height: 844 });
+	// The longest a name can be is 60; these are 57, with spaces and as one unbroken word
+	const longName = 'Deep core stabilizers, obliques and transversus abdominis';
+	const longWord = 'Transversus-abdominis-and-deep-core-stabilizers-groupxxx';
+	expect([longName.length, longWord.length]).toEqual([57, 56]);
+	const names = [
+		'Transversus abdominis',
+		'Brachioradialis',
+		'Tibialis anterior',
+		'Serratus anterior',
+		longName,
+		longWord
+	];
 	await createExercises(
 		userData.userId,
-		['Transversus abdominis', 'Brachioradialis', 'Tibialis anterior', 'Serratus anterior'].map((name, index) => ({
-			name: `Move ${index}`,
-			targetMuscleGroup: 'Custom',
-			customMuscleGroup: name
-		}))
+		names.map((name, index) => ({ name: `Move ${index}`, targetMuscleGroup: 'Custom', customMuscleGroup: name }))
 	);
 	await openNewExercise(page);
 	await pickMuscleGroup(page, 'Custom');
-	await expect(chips(page)).toHaveCount(4);
-	const area = await page.getByTestId('custom-muscle-chips').boundingBox();
-	expect(area).not.toBeNull();
-	expect(area!.x).toBeGreaterThanOrEqual(0);
-	expect(area!.x + area!.width).toBeLessThanOrEqual(390);
-	for (const chip of await chips(page).all()) {
-		const rect = await chip.boundingBox();
-		expect(rect!.x + rect!.width).toBeLessThanOrEqual(390);
-	}
+	await expect(chips(page)).toHaveCount(names.length);
+	// Every name is still there, as entered
+	expect((await chipNames(page)).sort()).toEqual([...names].sort());
+
+	const within = async (label: string, locator: Locator) => {
+		const rect = await locator.boundingBox();
+		expect(rect, `${label} has no box`).not.toBeNull();
+		expect(rect!.x, `${label} starts left of the screen`).toBeGreaterThanOrEqual(0);
+		expect(
+			rect!.x + rect!.width,
+			`${label} ends at ${rect!.x + rect!.width}px, past the 390px screen`
+		).toBeLessThanOrEqual(390);
+	};
+	await within('the chips block', page.getByTestId('custom-muscle-chips'));
+	for (const chip of await chips(page).all()) await within(`the chip ${await chip.textContent()}`, chip);
+	// What the chips must not push out of the screen
+	await within('the Custom muscle group box', box(page));
+	await within('the Name box', page.getByLabel('Name', { exact: true }));
+	await within('the Create exercise button', page.getByRole('button', { name: 'Create exercise', exact: true }));
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

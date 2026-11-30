@@ -361,12 +361,13 @@
 				bind:value={customMuscleGroup}
 			/>
 			{#if customMuscleChips.length > 0}
-				<div class="grid gap-1" data-testid="custom-muscle-chips">
+				<div class="grid min-w-0 gap-1" data-testid="custom-muscle-chips">
 					<span class="text-xs font-medium">Your custom groups</span>
-					<div class="flex flex-wrap gap-1">
+					<div class="flex min-w-0 flex-wrap gap-1">
 						{#each customMuscleChips as used (used)}
+							<!-- A long name wraps inside the row (Button's nowrap would stretch the form past the screen) -->
 							<Button
-								class="h-7 px-2"
+								class="h-auto min-h-7 max-w-full whitespace-normal px-2 py-1 text-left [overflow-wrap:anywhere]"
 								aria-label="Use custom muscle group {used}"
 								data-testid="custom-muscle-chip"
 								onclick={() => (customMuscleGroup = used)}
