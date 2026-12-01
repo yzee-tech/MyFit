@@ -5,6 +5,7 @@ config();
 import { prisma } from '../../src/lib/prisma';
 import { createCaller } from '../../src/lib/trpc/router';
 import { deleteTestUsers } from '../deleteTestUsers';
+import { shiftBlockDate, shiftBlockIso } from '../support/blockDates';
 import { mesocycleDefaults, pullRows as rows, savePullRoutine } from '../support/blocks';
 
 /**
@@ -18,10 +19,10 @@ test.afterAll(async () => {
 });
 
 // A 6-week block (week 6 a deload) that started Oct 20 at 18:00 in Shanghai (10:00 UTC)
-const STARTED = new Date('2026-10-20T10:00:00Z');
+const STARTED = shiftBlockDate('2026-10-20T10:00:00Z');
 // Shanghai Nov 24 is day 35, the first day of week 6; in UTC it is still Nov 23, day 34 of week 5
-const DELOAD_IN_SHANGHAI = new Date('2026-11-23T17:00:00Z');
-const WEEK_ONE = new Date('2026-10-21T02:00:00Z');
+const DELOAD_IN_SHANGHAI = shiftBlockDate('2026-11-23T17:00:00Z');
+const WEEK_ONE = shiftBlockDate('2026-10-21T02:00:00Z');
 const SHANGHAI = 'Asia/Shanghai';
 
 async function seedPerson(withBlock = true) {
@@ -175,10 +176,10 @@ test('the suggestions count the week at the time the phone sends: deload from th
 		)?.sets?.map((set) => set.RIR) ?? [];
 	// Shanghai midnight Nov 24 is 2026-11-23T16:00Z: day 36 (counting from 1) of the block, the first day of week 6 (the deload)
 	for (const ask of [routineRIRs, oneExerciseRIRs]) {
-		const deload = await ask('2026-11-23T16:00:00.000Z');
+		const deload = await ask(shiftBlockIso('2026-11-23T16:00:00.000Z'));
 		expect(deload.length).toBeGreaterThan(0);
 		for (const rir of deload) expect(rir).toBe(4);
-		const before = await ask('2026-11-23T15:59:00.000Z');
+		const before = await ask(shiftBlockIso('2026-11-23T15:59:00.000Z'));
 		expect(before.length).toBeGreaterThan(0);
 		for (const rir of before) expect(rir).not.toBe(4);
 	}
