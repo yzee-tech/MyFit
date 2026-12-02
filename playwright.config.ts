@@ -1,12 +1,24 @@
 import { devices, type PlaywrightTestConfig } from '@playwright/test';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { initTestClockEnv } = require('./tests/support/testClock.cjs') as {
+	initTestClockEnv: (env?: NodeJS.ProcessEnv) => number | null;
+};
+
+// Pin "today" for preview, global-setup, workers and the browser so fixed-date tests never expire.
+// Set TEST_CLOCK_DATE=off to run against the real wall clock.
+const testClockOffsetMs = initTestClockEnv();
 
 const config: PlaywrightTestConfig = {
 	webServer: {
-		command: 'pnpm build && pnpm preview',
+		// Build on the real clock so Vite/SvelteKit stamps are untouched; preview inherits the pinned clock
+		command: 'TEST_CLOCK_DATE=off pnpm build && pnpm preview',
 		port: 4173,
 		// The build alone takes about a minute
 		timeout: 180000,
-		reuseExistingServer: !process.env.CI
+		// Don't silently reuse a manually started real-clock server when the test clock is active
+		reuseExistingServer: !process.env.CI && testClockOffsetMs === null
 	},
 	testDir: 'tests',
 	testMatch: /(.+\.)?(test|spec)\.[jt]s/,
