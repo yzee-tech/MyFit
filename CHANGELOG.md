@@ -2,6 +2,16 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-03: duplicate an exercise
+
+### Added
+
+- An exercise's menu has a new "Duplicate" item, between Edit and Merge into. It opens the exercise form with every
+  setting copied (muscle group, secondary muscles, how it's measured, machine weights or levels, reps only,
+  bodyweight share and note) and the name blank. Type a new name and tap Save to get the copy; Discard closes the
+  form and makes nothing. The history and routines stay with the original, so the copy starts clean, and, having no
+  workouts yet, can be measured differently from the original.
+
 ## 2026-12-03: long exercise names wrap instead of clipping
 
 ### Changed

@@ -31,6 +31,7 @@
 	let routineTargets: RoutineTargets | null = $state(null);
 
 	let editOpen = $state(false);
+	let duplicateOpen = $state(false);
 	let addOpen = $state(false);
 	let removeOpen = $state(false);
 	let mergeOpen = $state(false);
@@ -91,6 +92,21 @@
 			// Its levels (or none now) for the workout screen and routine editors
 			await invalidate('settings:userSettings');
 			await load();
+		}
+	}
+
+	/** Saves the copy (a new exercise with the form's settings) and opens it */
+	async function duplicateExercise(details: ExerciseFormDetails) {
+		try {
+			const created = await trpc().exercises.create.mutate(details);
+			toast.success('Exercise created');
+			// This page is reused for the copy: the form must not stay open on it
+			duplicateOpen = false;
+			// A machine's levels, for the workout screen and routine editors
+			await invalidate('settings:userSettings');
+			await goto(`/exercises/${created.id}`);
+		} catch (error) {
+			toast.error(error instanceof TRPCClientError ? error.message : 'Failed to create exercise');
 		}
 	}
 
@@ -190,6 +206,7 @@
 			<DropdownMenu.Content align="end">
 				<DropdownMenu.Group>
 					<DropdownMenu.Item onclick={() => (editOpen = true)}>Edit</DropdownMenu.Item>
+					<DropdownMenu.Item onclick={() => (duplicateOpen = true)}>Duplicate</DropdownMenu.Item>
 					<DropdownMenu.Item onclick={() => ((mergeIntoId = undefined), (mergeOpen = true))}>
 						Merge into…
 					</DropdownMenu.Item>
@@ -291,6 +308,22 @@
 			{/if}
 		</section>
 	</div>
+
+	<ResponsiveDialog cancelLabel="Discard" long title="Duplicate exercise" bind:open={duplicateOpen}>
+		{#snippet description()}
+			Settings are copied from the original. Type a name to save the copy.
+		{/snippet}
+		{#if duplicateOpen}
+			<!-- Every setting but the name, which has to be a new one; its history stays with the original -->
+			<ExerciseForm
+				initial={{ ...exercise, name: '' }}
+				existingExercises={allExercises}
+				namePlaceholder="Type a name"
+				onSubmit={duplicateExercise}
+				submitLabel="Save"
+			/>
+		{/if}
+	</ResponsiveDialog>
 
 	<ResponsiveDialog long title="Edit exercise" bind:open={editOpen}>
 		{#snippet description()}
