@@ -194,13 +194,13 @@
 	<Skeleton class="h-40 w-full" />
 {:else}
 	{@const { exercise } = data}
-	<div class="mb-4 flex items-end justify-between gap-2 border-b pb-2">
-		<div class="flex min-w-0 flex-col">
-			<h2 class="truncate text-3xl font-semibold tracking-tight">{exercise.name}</h2>
+	<div class="mb-4 flex items-start justify-between gap-3 border-b pb-2">
+		<div class="flex min-w-0 flex-col gap-0.5">
+			<h2 class="break-words text-xl font-semibold leading-snug tracking-tight">{exercise.name}</h2>
 			<span class="text-sm text-muted-foreground">Exercise</span>
 		</div>
 		<DropdownMenu.Root>
-			<DropdownMenu.Trigger aria-label="exercise-options" class="mb-1 shrink-0">
+			<DropdownMenu.Trigger aria-label="exercise-options" class="mt-1 shrink-0">
 				<MenuIcon />
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content align="end">

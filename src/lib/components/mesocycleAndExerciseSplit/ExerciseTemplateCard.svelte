@@ -47,11 +47,11 @@
 </script>
 
 <div class="flex flex-col gap-0.5 rounded-md border bg-card/50 p-2 backdrop-blur-sm">
-	<div class="flex items-center gap-0.5">
-		<span class="mr-auto truncate">{props.exerciseTemplate.name}</span>
+	<div class="flex items-start gap-1">
+		<span class="mr-auto min-w-0 break-words leading-snug">{props.exerciseTemplate.name}</span>
 		{#if !props.readOnly}
 			{#if props.reordering}
-				<div role="button" tabindex="0" use:dragHandle>
+				<div class="mt-0.5 shrink-0" role="button" tabindex="0" use:dragHandle>
 					<GripVertical />
 				</div>
 			{:else}
@@ -61,7 +61,7 @@
 							use:builder.action
 							{...builder}
 							aria-label="{props.exerciseTemplate.name} options"
-							class="px-0.5 py-0"
+							class="mt-0.5 shrink-0 px-0.5 py-0"
 						>
 							<MenuIcon class="h-4 w-4" />
 						</button>

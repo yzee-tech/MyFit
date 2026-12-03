@@ -208,7 +208,7 @@
 {/if}
 
 {#if workoutData !== null}
-	<div class="flex items-end">
+	<div class="flex flex-wrap items-end gap-y-1">
 		<div class="mr-auto flex flex-col">
 			{#if workoutData.workoutOfMesocycle !== undefined}
 				<span class="text-lg font-semibold">
@@ -234,7 +234,7 @@
 				<span class="text-sm text-muted-foreground">{getFormattedDate(workoutData.startedAt)}</span>
 			{/if}
 		</div>
-		<div class="grid grid-cols-3 gap-1">
+		<div class="ml-auto grid shrink-0 grid-cols-3 gap-1">
 			<ModeToggleButton
 				aria-label="reorder-toggle"
 				aria-pressed={reordering}

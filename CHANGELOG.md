@@ -12,6 +12,16 @@ What changed in MyFit, newest first.
   form and makes nothing. The history and routines stay with the original, so the copy starts clean, and, having no
   workouts yet, can be measured differently from the original.
 
+## 2026-12-03: long exercise names wrap instead of clipping
+
+### Changed
+
+- Long exercise names now wrap cleanly instead of being cut off with an ellipsis on the Exercise detail page
+  (slightly smaller heading so multi-line names stay compact), the Stats progression chart header, live workout
+  exercise cards, the Quick add sheet, past workout / History cards, and routine / block editor cards.
+- On the live workout page, a long routine name no longer squeezes the reorder, compare and add buttons off the
+  edge of the screen: they move to their own row under the title.
+
 ## 2026-11-30: your custom muscle groups are suggested
 
 ### Added
