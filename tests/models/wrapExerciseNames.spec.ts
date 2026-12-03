@@ -128,7 +128,7 @@ test('long exercise names wrap cleanly at 390px on detail, stats, workout, routi
 	await expectWrappedAndUnclipped(page.getByText(LONG_NAME, { exact: true }).first(), 'Routine editor card');
 
 	// 5. Live workout exercise card
-	await page.goto('/workouts/manage/exercises?splitDayIndex=0&userBodyweight=80');
+	await page.goto('/workouts/manage/exercises?routine=Pull%20A&userBodyweight=80');
 	await expectWrappedAndUnclipped(page.getByText(LONG_NAME, { exact: true }).first(), 'Live workout card');
 
 	// 6. Quick-add sheet row
