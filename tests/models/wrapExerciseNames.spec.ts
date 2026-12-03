@@ -6,8 +6,8 @@ const prisma = new PrismaClient();
 // Mobile phone width: long exercise names must wrap cleanly across all 6 screens without clipping or horizontal overflow
 test.use({ viewport: { width: 390, height: 844 } });
 
-const LONG_NAME = 'Machine rear delt reverse fly (seated)';
-const LONG_NAME_ALT = 'Machine rear delt reverse fly (single-arm)';
+const LONG_NAME = 'Single-arm seated machine rear delt reverse fly (unilateral)';
+const LONG_NAME_ALT = 'Single-arm seated machine rear delt reverse fly (bilateral)';
 
 async function expectWrappedAndUnclipped(locator: Locator, label: string) {
 	await expect(locator, label).toBeVisible();
@@ -118,8 +118,9 @@ test('long exercise names wrap cleanly at 390px on detail, stats, workout, routi
 	await page.goto(`/stats?exercise=${encodeURIComponent(LONG_NAME)}`);
 	await expectWrappedAndUnclipped(page.locator('h3').filter({ hasText: LONG_NAME }).first(), 'Stats chart header');
 
-	// 3. Past workout detail card
+	// 3. Past workout detail card (page opens on Basics tab; switch to Exercises)
 	await page.goto(`/workouts/${workout.id}`);
+	await page.getByRole('tab', { name: 'Exercises' }).click();
 	await expectWrappedAndUnclipped(page.getByText(LONG_NAME, { exact: true }).first(), 'Past workout card');
 
 	// 4. Routine editor card
