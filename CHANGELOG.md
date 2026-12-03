@@ -2,6 +2,14 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-03: long exercise names wrap instead of clipping
+
+### Changed
+
+- Long exercise names now wrap cleanly instead of being cut off with an ellipsis on the Exercise detail page
+  (slightly smaller heading so multi-line names stay compact), the Stats progression chart header, live workout
+  exercise cards, past workout / History cards, and routine / block editor cards.
+
 ## 2026-11-30: your custom muscle groups are suggested
 
 ### Added

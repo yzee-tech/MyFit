@@ -343,18 +343,18 @@
 
 <Card.Root>
 	<Card.Header>
-		<div class="flex justify-between gap-6">
-			<Card.Title class="truncate">
+		<div class="flex items-start justify-between gap-3">
+			<Card.Title class="min-w-0 break-words leading-snug">
 				{selectedExercise}{#if loadKind === 'levels'}<span
-						class="ml-2 text-sm font-normal text-muted-foreground"
+						class="ml-2 whitespace-nowrap text-sm font-normal text-muted-foreground"
 						data-testid="stats-levels">levels</span
 					>{:else if loadKind === 'cardio'}<span
-						class="ml-2 text-sm font-normal text-muted-foreground"
+						class="ml-2 whitespace-nowrap text-sm font-normal text-muted-foreground"
 						data-testid="stats-cardio">cardio</span
 					>{/if}
 			</Card.Title>
 			<Popover.Root>
-				<Popover.Trigger aria-label="Menu"><MenuIcon /></Popover.Trigger>
+				<Popover.Trigger aria-label="Menu" class="mt-0.5 shrink-0"><MenuIcon /></Popover.Trigger>
 				<Popover.Content align="end">
 					{#if hasBothKinds}
 						<span class="font-semibold">Sessions</span>

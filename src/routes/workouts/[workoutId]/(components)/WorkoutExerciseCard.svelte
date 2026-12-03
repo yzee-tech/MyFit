@@ -35,10 +35,10 @@
 </script>
 
 <div class="flex flex-col gap-0.5 rounded-md border bg-card/50 p-2 backdrop-blur-sm">
-	<div class="flex items-center justify-between">
-		<span class="truncate">{exercise.name}</span>
+	<div class="flex items-start justify-between gap-2">
+		<span class="min-w-0 break-words leading-snug">{exercise.name}</span>
 		{#if date}
-			<span class="text-sm text-muted-foreground">
+			<span class="shrink-0 pt-0.5 text-sm text-muted-foreground">
 				{new Date(date).toLocaleDateString()}
 			</span>
 		{/if}
