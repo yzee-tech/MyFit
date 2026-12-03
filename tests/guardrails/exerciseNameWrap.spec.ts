@@ -15,9 +15,10 @@ test('exercise name headings and cards wrap instead of truncating', () => {
 	expect(chart).toMatch(/<Card\.Title[^>]*break-words[^>]*>/);
 	expect(chart).not.toMatch(/<Card\.Title[^>]*\btruncate\b[^>]*>/);
 
-	// Live workout, past workout, and routine/block editor exercise cards
+	// Live workout, past workout, quick-add sheet, and routine/block editor exercise rows/cards
 	for (const file of [
 		'src/routes/workouts/manage/exercises/(components)/WorkoutExerciseCard.svelte',
+		'src/routes/workouts/manage/exercises/(components)/QuickAddSheet.svelte',
 		'src/routes/workouts/[workoutId]/(components)/WorkoutExerciseCard.svelte',
 		'src/lib/components/mesocycleAndExerciseSplit/ExerciseTemplateCard.svelte'
 	]) {
