@@ -2,6 +2,17 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-03: exercise forms keep Save in view and stay open until you close them
+
+### Changed
+
+- On every exercise form sheet (Duplicate, Edit, New exercise on the Exercises page, New exercise in Quick add, and
+  New exercise in the routine editor), the Save / Create button now stays pinned at the bottom above Discard / Cancel
+  so you don't have to scroll the whole form to reach it.
+- Swiping down, tapping outside, or pressing Escape no longer closes those exercise forms by accident and drops what
+  you typed; use Discard / Cancel (or Close on desktop) to leave.
+- Duplicate exercise now shows `<original name> (2)` as the grey placeholder hint in the empty Name box.
+
 ## 2026-12-03: duplicate an exercise
 
 ### Added

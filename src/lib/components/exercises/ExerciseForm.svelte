@@ -719,5 +719,9 @@
 		/>
 	</div>
 
-	<Button disabled={saving || !targetMuscleGroup} type="submit">{submitLabel}</Button>
+	<div
+		class="sticky bottom-0 z-10 -mx-1 bg-gradient-to-t from-background via-background via-75% to-transparent px-1 pb-1 pt-3"
+	>
+		<Button class="w-full" disabled={saving || !targetMuscleGroup} type="submit">{submitLabel}</Button>
+	</div>
 </form>

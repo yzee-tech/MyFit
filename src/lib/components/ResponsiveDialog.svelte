@@ -39,10 +39,31 @@
 
 	let isDesktop = $state(false);
 	onMount(() => (isDesktop = window.matchMedia('(min-width: 768px)').matches));
+
+	/** vaul-svelte's Escape handler ignores `dismissible`; stop Escape at the drawer before it reaches document */
+	function blockEscape(node: HTMLElement, locked: boolean) {
+		let isLocked = locked;
+		const drawer = node.closest<HTMLElement>('[data-vaul-drawer]');
+		function onKeydown(event: KeyboardEvent) {
+			if (isLocked && event.key === 'Escape') {
+				event.preventDefault();
+				event.stopPropagation();
+			}
+		}
+		drawer?.addEventListener('keydown', onKeydown);
+		return {
+			update(next: boolean) {
+				isLocked = next;
+			},
+			destroy() {
+				drawer?.removeEventListener('keydown', onKeydown);
+			}
+		};
+	}
 </script>
 
 {#if isDesktop}
-	<Dialog.Root bind:open>
+	<Dialog.Root closeOnEscape={dismissible} closeOnOutsideClick={dismissible} bind:open>
 		{#if triggerButtonContent}
 			<Dialog.Trigger asChild let:builder>
 				<Button
@@ -95,7 +116,7 @@
 					</Drawer.Description>
 				{/if}
 			</Drawer.Header>
-			<div class="flex flex-col gap-2 px-4 {long ? 'min-h-0 overflow-y-auto' : ''}">
+			<div class="flex flex-col gap-2 px-4 {long ? 'min-h-0 overflow-y-auto' : ''}" use:blockEscape={!dismissible}>
 				{#if children}
 					{@render children()}
 				{/if}
