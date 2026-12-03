@@ -53,7 +53,7 @@ test('the menu offers Duplicate between Edit and Merge into', async ({ page, use
 	await expect(page.getByRole('menuitem')).toHaveText(['Edit', 'Duplicate', 'Merge into…', 'Delete']);
 });
 
-test('the form opens with the name blank and ready to type, "Type a name" as its hint, and the settings filled in', async ({
+test('the form opens with the name blank and ready to type, "<name> (2)" as its hint, and the settings filled in', async ({
 	page,
 	userData
 }) => {
@@ -68,7 +68,7 @@ test('the form opens with the name blank and ready to type, "Type a name" as its
 	await openDuplicate(page, exercise.id);
 	await expect(page.getByText('Settings are copied from the original. Type a name to save the copy.')).toBeVisible();
 	await expect(nameBox(page)).toHaveValue('');
-	await expect(nameBox(page)).toHaveAttribute('placeholder', 'Type a name');
+	await expect(nameBox(page)).toHaveAttribute('placeholder', 'Incline dumbbell press (2)');
 	await expect(nameBox(page)).toBeFocused();
 	await expect(page.getByRole('combobox', { name: 'Primary muscle group' })).toContainText('Chest');
 	await expect(page.getByLabel('Exercise note')).toHaveValue('Elbows at 45 degrees');
@@ -164,7 +164,7 @@ test('an exercise with workouts is locked to how it is measured; its copy is not
 	await openMenu(page);
 	await page.getByRole('menuitem', { name: 'Edit' }).click();
 	await expect(page.getByTestId('exercise-form-measure-fixed')).toHaveText('Reps');
-	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 
 	await openMenu(page);
 	await page.getByRole('menuitem', { name: 'Duplicate' }).click();
