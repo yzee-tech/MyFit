@@ -1,13 +1,14 @@
-import { test, expect, type Locator } from '../fixtures';
+import { test, expect, type Locator, type Page } from '../fixtures';
 import { PrismaClient } from '@prisma/client';
+import { pickRoutine } from './commonFunctions';
 
 const prisma = new PrismaClient();
 
-// Mobile phone width: long exercise names must wrap cleanly across all 6 screens without clipping or horizontal overflow
+// Mobile phone width: a long exercise name (59 characters) must wrap across lines on every screen that shows it, never be cut off with an ellipsis or push the page sideways
 test.use({ viewport: { width: 390, height: 844 } });
 
-const LONG_NAME = 'Single-arm seated machine rear delt reverse fly (unilateral)';
-const LONG_NAME_ALT = 'Single-arm seated machine rear delt reverse fly (bilateral)';
+const LONG_NAME = 'Machine rear delt reverse fly with extra long cable handles';
+const LONG_NAME_ALT = 'Machine rear delt reverse fly with extra long rope handles';
 
 async function expectWrappedAndUnclipped(locator: Locator, label: string) {
 	await expect(locator, label).toBeVisible();
@@ -33,32 +34,15 @@ async function expectWrappedAndUnclipped(locator: Locator, label: string) {
 	expect(metrics.pageOverflow, `${label}: no horizontal page overflow`).toBeLessThanOrEqual(1);
 }
 
-test('long exercise names wrap cleanly at 390px on detail, stats, workout, routine, and quick-add screens', async ({
-	page,
-	userData
-}) => {
+let seeded: { exerciseId: string; workoutId: string };
+
+test.beforeEach(async ({ userData }) => {
 	const { userId } = userData;
-
-	// Seed two long-named exercises, one routine, and one past workout
-	const [exercise] = await Promise.all([
-		prisma.exercise.create({
-			data: {
-				userId,
-				name: LONG_NAME,
-				targetMuscleGroup: 'RearDelts',
-				levelsFrom: 1,
-				levelsTo: 16
-			}
-		}),
-		prisma.exercise.create({
-			data: {
-				userId,
-				name: LONG_NAME_ALT,
-				targetMuscleGroup: 'RearDelts'
-			}
-		})
-	]);
-
+	// Two long-named exercises, one routine with the first, one past workout with it
+	const exercise = await prisma.exercise.create({
+		data: { userId, name: LONG_NAME, targetMuscleGroup: 'RearDelts', levelsFrom: 1, levelsTo: 16 }
+	});
+	await prisma.exercise.create({ data: { userId, name: LONG_NAME_ALT, targetMuscleGroup: 'RearDelts' } });
 	await prisma.exerciseSplit.create({
 		data: {
 			userId,
@@ -83,7 +67,6 @@ test('long exercise names wrap cleanly at 390px on detail, stats, workout, routi
 			}
 		}
 	});
-
 	const startedAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
 	const workout = await prisma.workout.create({
 		data: {
@@ -102,37 +85,54 @@ test('long exercise names wrap cleanly at 390px on detail, stats, workout, routi
 					repRangeStart: 12,
 					repRangeEnd: 15,
 					weightUnit: 'LEVEL',
-					sets: {
-						create: [{ setIndex: 0, reps: 14, load: 8, RIR: 2, skipped: false }]
-					}
+					sets: { create: [{ setIndex: 0, reps: 14, load: 8, RIR: 2, skipped: false }] }
 				}
 			}
 		}
 	});
+	seeded = { exerciseId: exercise.id, workoutId: workout.id };
+});
 
-	// 1. Exercise detail page (Option B heading)
-	await page.goto(`/exercises/${exercise.id}`);
+/** Starts a workout from the seeded routine, as a person does, and lands on its exercises */
+async function startWorkoutFromRoutine(page: Page) {
+	await page.goto('/workouts');
+	await page.getByLabel('create-workout').click();
+	await page.getByPlaceholder('Type here').fill('80');
+	await pickRoutine(page, 'Pull A');
+	await page.getByRole('button', { name: 'Next' }).click();
+	await page.waitForURL(/\/workouts\/manage\/exercises/);
+}
+
+test('exercise detail page', async ({ page }) => {
+	await page.goto(`/exercises/${seeded.exerciseId}`);
 	await expectWrappedAndUnclipped(page.getByRole('heading', { name: LONG_NAME, level: 2 }), 'Exercise detail');
+});
 
-	// 2. Stats -> Exercise progression chart header
+test('stats: exercise progression chart header', async ({ page }) => {
 	await page.goto(`/stats?exercise=${encodeURIComponent(LONG_NAME)}`);
 	await expectWrappedAndUnclipped(page.locator('h3').filter({ hasText: LONG_NAME }).first(), 'Stats chart header');
+});
 
-	// 3. Past workout detail card (page opens on Basics tab; switch to Exercises)
-	await page.goto(`/workouts/${workout.id}`);
+test('past workout card', async ({ page }) => {
+	await page.goto(`/workouts/${seeded.workoutId}`);
+	// The workout page opens on Basics; its exercises are on their own tab
 	await page.getByRole('tab', { name: 'Exercises' }).click();
 	await expectWrappedAndUnclipped(page.getByText(LONG_NAME, { exact: true }).first(), 'Past workout card');
+});
 
-	// 4. Routine editor card
+test('routine editor card', async ({ page }) => {
 	await page.goto('/exercise-splits/edit?routine=Pull%20A');
 	await expectWrappedAndUnclipped(page.getByText(LONG_NAME, { exact: true }).first(), 'Routine editor card');
+});
 
-	// 5. Live workout exercise card
-	await page.goto('/workouts/manage/exercises?routine=Pull%20A&userBodyweight=80');
+test('live workout card', async ({ page }) => {
+	await startWorkoutFromRoutine(page);
 	await expectWrappedAndUnclipped(page.getByText(LONG_NAME, { exact: true }).first(), 'Live workout card');
+});
 
-	// 6. Quick-add sheet row
-	await page.getByRole('button', { name: 'Add exercise' }).click();
-	const quickAddRow = page.getByRole('checkbox', { name: LONG_NAME_ALT });
-	await expectWrappedAndUnclipped(quickAddRow.getByText(LONG_NAME_ALT, { exact: true }), 'Quick-add sheet row');
+test('quick-add sheet row', async ({ page }) => {
+	await startWorkoutFromRoutine(page);
+	await page.getByLabel('add-exercise').click();
+	const sheet = page.getByRole('dialog').filter({ hasText: 'Add exercises' });
+	await expectWrappedAndUnclipped(sheet.getByText(LONG_NAME_ALT, { exact: true }), 'Quick-add sheet row');
 });
