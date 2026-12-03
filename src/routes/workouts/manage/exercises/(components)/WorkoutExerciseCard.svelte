@@ -142,11 +142,11 @@
 </script>
 
 <div bind:this={card} class="flex flex-col gap-0.5 rounded-md border bg-card/50 p-2 backdrop-blur-sm">
-	<div class="flex items-center gap-0.5">
-		<span class="mr-auto truncate">{exercise.name}</span>
+	<div class="flex items-start gap-1">
+		<span class="mr-auto min-w-0 break-words leading-snug">{exercise.name}</span>
 		{#if isLevelUnit(exercise.weightUnit)}
 			<span
-				class="mr-1 rounded bg-secondary px-1.5 text-xs font-medium text-muted-foreground"
+				class="mr-1 mt-0.5 shrink-0 rounded bg-secondary px-1.5 text-xs font-medium text-muted-foreground"
 				data-testid="{exercise.name}-levels"
 				title="Levels"
 			>
@@ -155,7 +155,7 @@
 		{:else if isCardio}
 			{#if measure.distanceUnit}
 				<span
-					class="mr-1 rounded bg-secondary px-1.5 text-xs font-medium text-muted-foreground"
+					class="mr-1 mt-0.5 shrink-0 rounded bg-secondary px-1.5 text-xs font-medium text-muted-foreground"
 					data-testid="{exercise.name}-distance-unit"
 					title="Distances in this unit (set on the exercise)"
 				>
@@ -165,7 +165,7 @@
 		{:else if machine && !readOnly && !reordering}
 			<!-- A machine shows its own unit: no switching -->
 			<span
-				class="mr-1 rounded bg-secondary px-1.5 text-xs font-medium text-muted-foreground"
+				class="mr-1 mt-0.5 shrink-0 rounded bg-secondary px-1.5 text-xs font-medium text-muted-foreground"
 				data-testid="{exercise.name}-machine-unit"
 				title="The machine's unit"
 			>
@@ -173,7 +173,7 @@
 			</span>
 		{:else if !readOnly && !reordering}
 			<button
-				class="mr-1 rounded border px-1.5 text-xs font-medium text-muted-foreground"
+				class="mr-1 mt-0.5 shrink-0 rounded border px-1.5 text-xs font-medium text-muted-foreground"
 				aria-label="{exercise.name} unit: {unitLabel(exercise.weightUnit ?? 'KG')}, switch"
 				data-testid="{exercise.name}-unit-toggle"
 				onclick={toggleUnit}
@@ -185,7 +185,7 @@
 		{/if}
 		{#if !readOnly}
 			{#if reordering}
-				<div role="button" tabindex="0" use:dragHandle>
+				<div class="mt-0.5 shrink-0" role="button" tabindex="0" use:dragHandle>
 					<GripVertical />
 				</div>
 			{:else}
@@ -195,7 +195,12 @@
 					open={isContextMenuOpen}
 				>
 					<DropdownMenu.Trigger asChild let:builder>
-						<button use:builder.action {...builder} class="px-0.5 py-0" data-testid="{exercise.name}-menu-button">
+						<button
+							use:builder.action
+							{...builder}
+							class="mt-0.5 shrink-0 px-0.5 py-0"
+							data-testid="{exercise.name}-menu-button"
+						>
 							<MenuIcon class="h-4 w-4" />
 						</button>
 					</DropdownMenu.Trigger>

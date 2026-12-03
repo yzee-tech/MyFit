@@ -283,7 +283,7 @@
 					{@const added = inWorkout.has(exercise.name)}
 					{@const isTicked = added || ticked.includes(exercise.id)}
 					<button
-						class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left disabled:opacity-50 {isTicked && !added
+						class="flex w-full items-start gap-3 rounded-md px-2 py-2 text-left disabled:opacity-50 {isTicked && !added
 							? 'bg-primary/10'
 							: ''}"
 						aria-checked={replacingIdx === null ? isTicked : undefined}
@@ -295,7 +295,7 @@
 					>
 						{#if replacingIdx === null}
 							<span
-								class="flex h-5 w-5 shrink-0 items-center justify-center rounded border {isTicked
+								class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border {isTicked
 									? 'border-primary bg-primary text-primary-foreground'
 									: 'border-muted-foreground/50'}"
 							>
@@ -303,7 +303,7 @@
 							</span>
 						{/if}
 						<span class="flex min-w-0 flex-col">
-							<span class="truncate">{exercise.name}</span>
+							<span class="break-words leading-snug">{exercise.name}</span>
 							<span class="text-xs text-muted-foreground" data-testid="{exercise.name}-starts-with">
 								{added ? 'In this workout' : replacingIdx !== null ? muscleGroupOf(exercise) : startsWith(exercise)}
 							</span>
