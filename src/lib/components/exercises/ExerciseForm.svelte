@@ -88,6 +88,8 @@
 		onPickExisting?: (exercise: ExistingExercise) => void;
 		/** The exercise has workouts: how it's measured can't change (its history has to keep meaning what it says) */
 		measureLocked?: boolean;
+		/** The hint in the empty Name box */
+		namePlaceholder?: string;
 		submitLabel: string;
 		onSubmit: (details: ExerciseFormDetails) => Promise<unknown>;
 	};
@@ -96,6 +98,7 @@
 		existingExercises = [],
 		onPickExisting,
 		measureLocked = false,
+		namePlaceholder = 'e.g. Incline DB press',
 		submitLabel,
 		onSubmit
 	}: PropsType = $props();
@@ -279,7 +282,7 @@
 			class={nameIsBlank ? 'border-destructive' : ''}
 			aria-invalid={nameIsBlank}
 			maxlength={100}
-			placeholder="e.g. Incline DB press"
+			placeholder={namePlaceholder}
 			required
 			bind:value={name}
 		/>
