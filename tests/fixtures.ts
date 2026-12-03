@@ -76,32 +76,6 @@ export const test = baseTest.extend<{ autoTestFixture: string }, { workerStorage
 	],
 
 	page: async ({ page }, use, testInfo) => {
-		const rawOffset = process.env.TEST_CLOCK_OFFSET_MS;
-		const offsetMs =
-			process.env.TEST_CLOCK_DATE !== 'off' && rawOffset !== undefined && rawOffset !== '' ? Number(rawOffset) : null;
-		if (offsetMs !== null && Number.isFinite(offsetMs)) {
-			// Match the server's pinned clock; per-test page.clock.install / setFixedTime runs after and overrides this
-			await page.addInitScript((shiftMs: number) => {
-				const RealDate = window.Date;
-				const ShiftedDate: DateConstructor = new Proxy(RealDate, {
-					construct(target, args, newTarget): Date {
-						const effectiveNewTarget = newTarget === ShiftedDate ? target : newTarget;
-						if (args.length === 0) {
-							return Reflect.construct(target, [target.now() + shiftMs], effectiveNewTarget) as Date;
-						}
-						return Reflect.construct(target, args, effectiveNewTarget) as Date;
-					},
-					apply(target) {
-						return new target(target.now() + shiftMs).toString();
-					},
-					get(target, prop, receiver) {
-						if (prop === 'now') return () => target.now() + shiftMs;
-						return Reflect.get(target, prop, receiver);
-					}
-				});
-				window.Date = ShiftedDate;
-			}, offsetMs);
-		}
 		const capture = /(?:cardio|exercises)\.spec\.ts$/.test(testInfo.file);
 		if (capture) await startUiCapture(page);
 		await use(page);

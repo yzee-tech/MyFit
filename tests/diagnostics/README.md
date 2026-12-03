@@ -37,10 +37,3 @@ secrets never reach the safe record, and unexpected artifact content is rejected
 
 The two `tests/helpers/quickAdd.spec.ts` cases check the helper contract with synthetic UI. They do not reproduce
 or diagnose the historical CI flake. The actual cardio test and full CI remain separate integration checks.
-
-## Pinned test clock
-
-`playwright.config.ts` pins "today" for the preview server, `global-setup`, test workers and browser via
-`tests/support/testClock.cjs` (default `2026-11-28T12:00:00Z`, ticking forward normally) so fixed-date tests
-never expire as the real calendar advances. `pnpm build` runs with `TEST_CLOCK_DATE=off` so build outputs are
-unshifted. To run against the real wall clock locally, set `TEST_CLOCK_DATE=off`.

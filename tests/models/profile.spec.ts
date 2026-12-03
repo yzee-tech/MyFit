@@ -1,13 +1,14 @@
 import { test, expect } from '../fixtures';
 import { PrismaClient } from '@prisma/client';
+import { profileDates } from '../support/profileDates';
 
 const prisma = new PrismaClient();
 
-// Pacific time (UTC-8 in winter): an evening there is already the next day in UTC, where CI runs
+// Pacific time (UTC-8 in winter, UTC-7 in summer): an evening there is already the next day in UTC, where CI runs
 test.use({ timezoneId: 'America/Los_Angeles' });
 
-// Friday 27 Nov 2026, 6 pm in Los Angeles (2 am on the 28th in UTC)
-const NOW = new Date('2026-11-28T02:00:00Z');
+// Computed relative to the real clock so seeded workouts stay inside src/routes/profile/+page.server.ts's 372-day window
+const DATES = profileDates();
 
 async function seedWorkout(userId: string, startedAt: Date) {
 	return prisma.workout.create({
@@ -18,45 +19,45 @@ async function seedWorkout(userId: string, startedAt: Date) {
 const cell = (page: import('@playwright/test').Page, day: string) => page.getByLabel(day, { exact: true });
 
 test.beforeEach(async ({ page }) => {
-	await page.clock.install({ time: NOW });
+	await page.clock.install({ time: DATES.now });
 });
 
 test('the activity graph puts a workout on its own day, also seen late in the evening west of UTC', async ({
 	page,
 	userData
 }) => {
-	// Friday at 10 am in Los Angeles (6 pm UTC): seen at 6 pm there, UTC says it is already Saturday
-	await seedWorkout(userData.userId, new Date('2026-11-27T18:00:00Z'));
-	// Thursday at 9 pm in Los Angeles (Friday 5 am UTC)
-	await seedWorkout(userData.userId, new Date('2026-11-27T05:00:00Z'));
+	// Mid-day in Los Angeles on today's local day: seen at 8/9 pm there, UTC says it is already tomorrow
+	await seedWorkout(userData.userId, DATES.sameDayMorning);
+	// Late evening in Los Angeles on yesterday's local day (already the next day in UTC)
+	await seedWorkout(userData.userId, DATES.prevDayEvening);
 	await page.goto('/profile');
 
-	await cell(page, '11/27/2026').click();
-	await expect(page.getByText('1 workout on Nov 27, 2026')).toBeVisible();
+	await cell(page, DATES.today.cellLabel).click();
+	await expect(page.getByText(`1 workout on ${DATES.today.popoverDate}`)).toBeVisible();
 	await page.keyboard.press('Escape');
-	await cell(page, '11/26/2026').click();
-	await expect(page.getByText('1 workout on Nov 26, 2026')).toBeVisible();
+	await cell(page, DATES.yesterday.cellLabel).click();
+	await expect(page.getByText(`1 workout on ${DATES.yesterday.popoverDate}`)).toBeVisible();
 	await page.keyboard.press('Escape');
-	// Today, with no workout
-	await cell(page, '11/28/2026').click();
-	await expect(page.getByText('No workouts on Nov 28, 2026')).toBeVisible();
+	// An earlier day in the grid with no workout
+	await cell(page, DATES.twoDaysAgo.cellLabel).click();
+	await expect(page.getByText(`No workouts on ${DATES.twoDaysAgo.popoverDate}`)).toBeVisible();
 });
 
 test('the activity graph reaches its first week: the oldest cells show their workouts', async ({ page, userData }) => {
-	// The grid starts on Sunday 23 Nov 2025 (a year of days back from today, then to that week's Sunday). Monday
-	// 24 Nov 2025 at noon in Los Angeles is 365 days and 14 hours before now: a year-long fetch left it out
-	await seedWorkout(userData.userId, new Date('2025-11-24T20:00:00Z'));
+	// The grid starts on the Sunday of the week 364 days back: noon in Los Angeles on that first cell
+	// is 365 to 371 days before today (a 365-day fetch left it out; the 372-day window keeps it)
+	await seedWorkout(userData.userId, DATES.oldestCellWorkout);
 	await page.goto('/profile');
 
-	await cell(page, '11/24/2025').click();
-	await expect(page.getByText('1 workout on Nov 24, 2025')).toBeVisible();
+	await cell(page, DATES.oldestCell.cellLabel).click();
+	await expect(page.getByText(`1 workout on ${DATES.oldestCell.popoverDate}`)).toBeVisible();
 });
 
 test('the activity graph cells are single buttons, and the Sets count leaves out skipped sets', async ({
 	page,
 	userData
 }) => {
-	const workout = await seedWorkout(userData.userId, new Date('2026-11-27T18:00:00Z'));
+	const workout = await seedWorkout(userData.userId, DATES.sameDayMorning);
 	await prisma.workoutExercise.create({
 		data: {
 			workoutId: workout.id,
@@ -76,11 +77,11 @@ test('the activity graph cells are single buttons, and the Sets count leaves out
 		}
 	});
 	await page.goto('/profile');
-	await expect(cell(page, '11/27/2026')).toBeVisible();
+	await expect(cell(page, DATES.today.cellLabel)).toBeVisible();
 
 	// A button inside a button is invalid HTML: none of the cells is one
 	await expect(page.locator('button button')).toHaveCount(0);
-	await expect(page.locator('button[aria-label="11/27/2026"]')).toHaveCount(1);
+	await expect(page.locator(`button[aria-label="${DATES.today.cellLabel}"]`)).toHaveCount(1);
 
 	const sets = page.locator('div.grid-cols-3 > div').filter({ hasText: 'Sets' });
 	await expect(sets).toHaveText(/^\s*Sets\s*2\s*$/);
