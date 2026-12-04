@@ -8,6 +8,8 @@
 		title: string;
 		description?: Snippet;
 		open: boolean;
+		/** When false, blocks outside click, Escape, and mobile swipe-down on both desktop and phone;
+		 * deliberate buttons (Cancel/Discard and desktop X) still close the dialog */
 		dismissible?: boolean;
 		triggerButtonVariant?: Button['$$prop_def']['variant'];
 		triggerButtonSize?: Button['$$prop_def']['size'];

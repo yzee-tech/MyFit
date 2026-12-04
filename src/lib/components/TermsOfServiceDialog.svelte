@@ -42,6 +42,7 @@
 	}
 </script>
 
+<!-- Blocks outside click, Escape, and mobile swipe-down on both desktop and phone (desktop X still closes it) -->
 <ResponsiveDialog title="Terms of Service" bind:open dismissible={false}>
 	{#snippet description()}
 		<span class="text-sm">Please read and accept our Terms of Service to continue using MyFit.</span>
