@@ -48,6 +48,8 @@ for (const viewport of [
 				await form.getByLabel('Name', { exact: true }).fill('Focus curl');
 				await press(form.getByRole('combobox', { name: 'Primary muscle group', exact: true }));
 				await press(page.getByRole('option', { name: 'Biceps', exact: true }));
+				await expect(page.getByRole('listbox')).toHaveCount(0);
+				await expect(page.getByRole('menu')).toHaveCount(0);
 				// Leave a text field focused, as with the soft keyboard on a phone.
 				await form.getByLabel('Exercise note').fill('Keep this note');
 				// One failed attempt and its retry share this form, at both viewport widths.

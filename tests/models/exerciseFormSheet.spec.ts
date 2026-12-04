@@ -242,6 +242,24 @@ test.describe('desktop (1280px)', () => {
 	});
 });
 
+async function waitForPopupsClosed(page: Page) {
+	await expect(page.getByRole('menu')).toHaveCount(0);
+	await expect(page.getByRole('listbox')).toHaveCount(0);
+}
+
+/** Asserts an element is visible inside both the viewport and its scrollable dialog body */
+async function expectInScrollViewport(dialog: Locator, target: Locator, viewportHeight: number, label: string) {
+	await expect(target, label).toBeVisible();
+	const scrollContainer = dialog.locator('form').locator('..');
+	const [targetBox, containerBox] = await Promise.all([target.boundingBox(), scrollContainer.boundingBox()]);
+	expect(targetBox, `${label} boundingBox`).not.toBeNull();
+	expect(containerBox, `${label} scroll container boundingBox`).not.toBeNull();
+	const visibleTop = Math.max(0, containerBox!.y);
+	const visibleBottom = Math.min(viewportHeight, containerBox!.y + containerBox!.height);
+	expect(targetBox!.y, `${label} top in view`).toBeGreaterThanOrEqual(visibleTop - 1);
+	expect(targetBox!.y + targetBox!.height, `${label} bottom in view`).toBeLessThanOrEqual(visibleBottom + 1);
+}
+
 // On touch screens, melt-ui hands the tap's click event to the parent sheet's onOutsideClick handler;
 // calling event.preventDefault() there cancels the Create exercise button's form submit.
 test.describe('mobile touch (390px)', () => {
@@ -269,6 +287,7 @@ test.describe('mobile touch (390px)', () => {
 		// Tap the portalled muscle-group Select (the case onOutsideClick was originally added for)
 		await form.getByRole('combobox', { name: 'Primary muscle group', exact: true }).tap();
 		await page.getByRole('option', { name: 'Chest', exact: true }).tap();
+		await waitForPopupsClosed(page);
 		await expect(form.getByRole('combobox', { name: 'Primary muscle group', exact: true })).toContainText('Chest');
 
 		// Tapping the dimmed backdrop above the form must keep it open with typed values intact
@@ -280,6 +299,7 @@ test.describe('mobile touch (390px)', () => {
 		await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Wall balls');
 
 		// Tapping Create exercise must actually submit and save
+		await waitForPopupsClosed(page);
 		await form.getByRole('button', { name: 'Create exercise', exact: true }).tap();
 		await expect(page.getByText('Exercise created', { exact: true })).toBeVisible();
 		await expect(form).toHaveCount(0);
@@ -308,9 +328,74 @@ test.describe('mobile touch (390px)', () => {
 		await form.getByLabel('Name', { exact: true }).fill('Cable pullover');
 		await form.getByRole('combobox', { name: 'Primary muscle group', exact: true }).tap();
 		await page.getByRole('option', { name: 'Lats', exact: true }).tap();
+		await waitForPopupsClosed(page);
 		await form.getByRole('button', { name: 'Create exercise', exact: true }).tap();
 
 		await expect(form).toHaveCount(0);
 		await expect(page.getByLabel('Pick an exercise')).toHaveText('Cable pullover');
 	});
+
+	for (const surface of ['Quick add', 'Exercises page'] as const) {
+		test(`${surface}: tapping Save scrolls off-screen validation errors into view and sends no create request`, async ({
+			page
+		}) => {
+			let createRequests = 0;
+			await page.route('**/trpc/exercises.create*', (route) => {
+				createRequests++;
+				return route.continue();
+			});
+
+			if (surface === 'Quick add') {
+				await page.goto('/workouts');
+				await page.getByLabel('create-workout').tap();
+				await page.getByPlaceholder('Type here').fill('80');
+				if (await page.getByRole('radio', { name: /^Blank workout/ }).count()) await pickRoutine(page, 'Blank workout');
+				await page.getByRole('button', { name: 'Next' }).tap();
+				await page.waitForURL(/\/workouts\/manage\/exercises/);
+				await page.getByLabel('add-exercise').tap();
+				const sheet = page.getByRole('dialog').filter({ hasText: 'Add exercises' });
+				await sheet.getByRole('button', { name: 'New exercise', exact: true }).tap();
+			} else {
+				await page.goto('/exercises');
+				await page.getByRole('button', { name: 'New exercise', exact: true }).tap();
+			}
+
+			const form = page.getByRole('dialog', { name: 'New exercise', exact: true });
+			await expect(form).toBeVisible();
+			await expect(form).toHaveAttribute('data-vaul-drawer-visible', 'true');
+
+			// Pick a muscle group so Create exercise is enabled
+			await form.getByRole('combobox', { name: 'Primary muscle group', exact: true }).tap();
+			await page.getByRole('option', { name: 'Chest', exact: true }).tap();
+			await waitForPopupsClosed(page);
+
+			const scrollContainer = form.locator('form').locator('..');
+
+			// Case A: Name is only spaces — scroll to bottom so Name is off-screen, tap Save
+			await form.getByLabel('Name', { exact: true }).fill('   ');
+			await scrollContainer.evaluate((el) => {
+				el.scrollTop = el.scrollHeight;
+			});
+			await waitForPopupsClosed(page);
+			await form.getByRole('button', { name: 'Create exercise', exact: true }).tap();
+			await expectInScrollViewport(form, form.getByText('Enter a name', { exact: true }), 844, 'Enter a name');
+			expect(createRequests).toBe(0);
+
+			// Case B: Machine on (Weights, no weights added) — scroll to bottom, tap Save
+			await form.getByLabel('Name', { exact: true }).fill('Chest press machine');
+			await form.locator('#exercise-form-machine').tap();
+			await scrollContainer.evaluate((el) => {
+				el.scrollTop = el.scrollHeight;
+			});
+			await waitForPopupsClosed(page);
+			await form.getByRole('button', { name: 'Create exercise', exact: true }).tap();
+			await expectInScrollViewport(
+				form,
+				form.getByText("Add the machine's weights", { exact: true }),
+				844,
+				"Add the machine's weights"
+			);
+			expect(createRequests).toBe(0);
+		});
+	}
 });
