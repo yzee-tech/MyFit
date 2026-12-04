@@ -13,6 +13,11 @@ What changed in MyFit, newest first.
   you typed; use Discard / Cancel (or Close on desktop) to leave.
 - Duplicate exercise now shows `<original name> (2)` as the grey placeholder hint in the empty Name box.
 
+### Fixed
+
+- On touchscreens, tapping **Create exercise** inside **Add exercises → + New exercise** during a workout now saves
+  the exercise reliably instead of being cancelled by the sheet behind it.
+
 ## 2026-12-03: duplicate an exercise
 
 ### Added

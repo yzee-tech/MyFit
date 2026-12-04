@@ -214,14 +214,7 @@
 </script>
 
 <!-- Opens on the list, not the search box: no keyboard popping up and pushing the list down -->
-<Sheet.Root
-	onOutsideClick={(event) => {
-		// The nested form and its portalled menus are outside this sheet, not outside the flow.
-		if (newExerciseOpen) event.preventDefault();
-	}}
-	openFocus="#quick-add-list"
-	bind:open
->
+<Sheet.Root closeOnOutsideClick={!newExerciseOpen} openFocus="#quick-add-list" bind:open>
 	<Sheet.Content class="flex h-[85dvh] flex-col gap-0 rounded-t-xl px-4 pb-4 pt-5" side="bottom">
 		<Sheet.Header class="text-left">
 			<Sheet.Title>{replacingName ? `Replace ${replacingName}` : 'Add exercises'}</Sheet.Title>
