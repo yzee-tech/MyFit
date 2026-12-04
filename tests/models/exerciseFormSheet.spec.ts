@@ -285,10 +285,12 @@ test.describe('mobile touch (390px)', () => {
 		await expect(form).toHaveCount(0);
 		await expect(sheet.getByRole('checkbox', { name: 'Wall balls', exact: true })).toBeChecked();
 
-		// Once New exercise closes, tapping outside Add exercises still closes Add exercises normally
-		const sheetBox = await sheet.boundingBox();
-		expect(sheetBox).not.toBeNull();
-		await page.touchscreen.tap(195, Math.max(8, Math.floor(sheetBox!.y / 2)));
+		// Once New exercise (and its fading overlay) closes and focus returns to the sheet,
+		// tapping outside Add exercises still closes Add exercises normally.
+		// Tap (8, 8) in the top-left backdrop margin so the tap cannot land on the centered "Exercise created" toast.
+		await expect(page.locator('[data-vaul-overlay]')).toHaveCount(0);
+		await expect(sheet.getByTestId('quick-add-list')).toBeFocused();
+		await page.touchscreen.tap(8, 8);
 		await expect(sheet).toHaveCount(0);
 	});
 
