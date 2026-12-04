@@ -7,8 +7,8 @@ What changed in MyFit, newest first.
 ### Changed
 
 - On every exercise form sheet (Duplicate, Edit, New exercise on the Exercises page, New exercise in Quick add, and
-  New exercise in the routine editor), the Save / Create button now stays pinned at the bottom above Discard / Cancel
-  so you don't have to scroll the whole form to reach it.
+  New exercise in the routine editor), both Save / Create and Discard / Cancel stay pinned at the bottom on phone and
+  desktop so you don't have to scroll the whole form to reach them.
 - Swiping down, tapping outside, or pressing Escape no longer closes those exercise forms by accident and drops what
   you typed; use Discard / Cancel (or Close on desktop) to leave.
 - Duplicate exercise now shows `<original name> (2)` as the grey placeholder hint in the empty Name box.

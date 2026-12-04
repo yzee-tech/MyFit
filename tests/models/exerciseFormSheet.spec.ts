@@ -195,7 +195,7 @@ test.describe('mobile (390px)', () => {
 test.describe('desktop (1280px)', () => {
 	test.use({ viewport: { width: 1280, height: 720 } });
 
-	test('Duplicate and Edit dialogs block outside click and Escape, pin Save, and close deliberately', async ({
+	test('Duplicate and Edit dialogs block outside click and Escape, pin Save and Discard/Cancel, and close deliberately', async ({
 		page,
 		userData
 	}) => {
@@ -208,6 +208,7 @@ test.describe('desktop (1280px)', () => {
 		const dup = page.getByRole('dialog', { name: 'Duplicate exercise', exact: true });
 		await expect(dup).toBeVisible();
 		await expectSubmitVisibleWithoutScrolling(dup, 'Save', 720);
+		await expectSubmitVisibleWithoutScrolling(dup, 'Discard', 720);
 
 		const dupName = dup.getByLabel('Name', { exact: true });
 		await dupName.fill('Desktop draft');
@@ -226,6 +227,7 @@ test.describe('desktop (1280px)', () => {
 		const edit = page.getByRole('dialog', { name: 'Edit exercise', exact: true });
 		await expect(edit).toBeVisible();
 		await expectSubmitVisibleWithoutScrolling(edit, 'Save', 720);
+		await expectSubmitVisibleWithoutScrolling(edit, 'Cancel', 720);
 
 		const editName = edit.getByLabel('Name', { exact: true });
 		await editName.fill('Desktop edit draft');
@@ -235,7 +237,7 @@ test.describe('desktop (1280px)', () => {
 		await expect(edit).toBeVisible();
 		await expect(editName).toHaveValue('Desktop edit draft');
 
-		await edit.getByRole('button', { name: 'Close', exact: true }).click();
+		await edit.getByRole('button', { name: 'Cancel', exact: true }).click();
 		await expect(edit).toHaveCount(0);
 	});
 });

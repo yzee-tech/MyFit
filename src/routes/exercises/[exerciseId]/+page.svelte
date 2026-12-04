@@ -325,7 +325,7 @@
 		{/if}
 	</ResponsiveDialog>
 
-	<ResponsiveDialog dismissible={false} long title="Edit exercise" bind:open={editOpen}>
+	<ResponsiveDialog cancelLabel="Cancel" dismissible={false} long title="Edit exercise" bind:open={editOpen}>
 		{#snippet description()}
 			Changes apply everywhere it's used, including past workouts.
 		{/snippet}

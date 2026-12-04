@@ -76,7 +76,7 @@
 				</Button>
 			</Dialog.Trigger>
 		{/if}
-		<Dialog.Content class="sm:max-w-[425px] {long ? 'max-h-[90dvh] overflow-y-auto' : ''}">
+		<Dialog.Content class="sm:max-w-[425px] {long ? 'flex max-h-[90dvh] flex-col' : ''}">
 			<Dialog.Header>
 				<Dialog.Title>{title}</Dialog.Title>
 				{#if description}
@@ -85,7 +85,13 @@
 					</Dialog.Description>
 				{/if}
 			</Dialog.Header>
-			{#if children}
+			{#if long}
+				<div class="-mx-1 flex min-h-0 flex-col gap-2 overflow-y-auto px-1">
+					{#if children}
+						{@render children()}
+					{/if}
+				</div>
+			{:else if children}
 				{@render children()}
 			{/if}
 			{#if cancelLabel}
