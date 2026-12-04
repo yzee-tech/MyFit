@@ -309,7 +309,7 @@
 		</section>
 	</div>
 
-	<ResponsiveDialog cancelLabel="Discard" long title="Duplicate exercise" bind:open={duplicateOpen}>
+	<ResponsiveDialog cancelLabel="Discard" dismissible={false} long title="Duplicate exercise" bind:open={duplicateOpen}>
 		{#snippet description()}
 			Settings are copied from the original. Type a name to save the copy.
 		{/snippet}
@@ -318,14 +318,14 @@
 			<ExerciseForm
 				initial={{ ...exercise, name: '' }}
 				existingExercises={allExercises}
-				namePlaceholder="Type a name"
+				namePlaceholder="{exercise.name} (2)"
 				onSubmit={duplicateExercise}
 				submitLabel="Save"
 			/>
 		{/if}
 	</ResponsiveDialog>
 
-	<ResponsiveDialog long title="Edit exercise" bind:open={editOpen}>
+	<ResponsiveDialog cancelLabel="Cancel" dismissible={false} long title="Edit exercise" bind:open={editOpen}>
 		{#snippet description()}
 			Changes apply everywhere it's used, including past workouts.
 		{/snippet}

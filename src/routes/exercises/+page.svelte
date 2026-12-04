@@ -87,6 +87,8 @@
 <div class="mb-2 flex gap-2">
 	<SearchInput aria-label="Search exercises" placeholder="Search" bind:value={search} />
 	<ResponsiveDialog
+		cancelLabel="Cancel"
+		dismissible={false}
 		long
 		title="New exercise"
 		triggerButtonAriaLabel="New exercise"

@@ -2,6 +2,24 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-03: exercise forms keep Save in view and stay open until you close them
+
+### Changed
+
+- On every exercise form sheet (Duplicate, Edit, New exercise on the Exercises page, New exercise in Quick add, and
+  New exercise in the routine editor), both Save / Create and Discard / Cancel stay pinned at the bottom on phone and
+  desktop so you don't have to scroll the whole form to reach them.
+- Swiping down, tapping outside, or pressing Escape no longer closes those exercise forms by accident and drops what
+  you typed; use Discard / Cancel (or Close on desktop) to leave.
+- Non-dismissible dialogs (including Terms of Service) now also stay open on desktop when you press Escape or click
+  outside, matching phone.
+- Duplicate exercise now shows `<original name> (2)` as the grey placeholder hint in the empty Name box.
+
+### Fixed
+
+- On touchscreens, tapping **Create exercise** inside **Add exercises → + New exercise** during a workout now saves
+  the exercise reliably instead of being cancelled by the sheet behind it.
+
 ## 2026-12-03: duplicate an exercise
 
 ### Added

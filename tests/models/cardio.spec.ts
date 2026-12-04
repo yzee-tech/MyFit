@@ -859,7 +859,7 @@ test('once a cardio exercise has workouts its measure is fixed; the stats chart 
 	await expect(page.getByRole('radio', { name: /Measured in/ })).toHaveCount(0);
 	await expect(page.getByTestId('exercise-form-measure-fixed')).toHaveText('Distance');
 	await expect(page.getByRole('dialog')).toContainText('Fixed once an exercise has workouts');
-	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 
 	// Stats: Total time, Total distance and Pace; no 1RM or volume
 	await page.goto(`/stats?exercise=${encodeURIComponent('Run')}`);
@@ -919,7 +919,7 @@ test('a locked exercise shows only its fixed measure; the distance unit still ch
 	await page.getByRole('menuitem', { name: 'Edit' }).click();
 	await expect(page.getByRole('radio', { name: /Measured in/ })).toHaveCount(0);
 	await expect(page.getByTestId('exercise-form-measure-fixed')).toHaveText('Time');
-	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 });
 
 test('an all-skipped cardio row can be corrected into completed intervals', async ({ page, userData }) => {

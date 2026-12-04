@@ -638,7 +638,7 @@
 	</Sheet.Content>
 </Sheet.Root>
 
-<ResponsiveDialog long title="New exercise" bind:open={newExerciseOpen}>
+<ResponsiveDialog cancelLabel="Cancel" dismissible={false} long title="New exercise" bind:open={newExerciseOpen}>
 	{#snippet description()}
 		It's added to your exercises, and picked here.
 	{/snippet}
