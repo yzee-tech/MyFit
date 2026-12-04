@@ -328,7 +328,9 @@ test.describe('mobile touch (390px)', () => {
 		await form.getByLabel('Name', { exact: true }).fill('Cable pullover');
 		await form.getByRole('combobox', { name: 'Primary muscle group', exact: true }).tap();
 		await page.getByRole('option', { name: 'Lats', exact: true }).tap();
-		await waitForPopupsClosed(page);
+		// The background exercise picker keeps its own listbox mounted; wait for the Select dropdown itself to detach
+		await expect(page.getByRole('menu')).toHaveCount(0);
+		await expect(page.getByRole('option', { name: 'Lats', exact: true })).toHaveCount(0);
 		await form.getByRole('button', { name: 'Create exercise', exact: true }).tap();
 
 		await expect(form).toHaveCount(0);

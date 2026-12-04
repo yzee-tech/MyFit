@@ -54,6 +54,7 @@
 </script>
 
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { commonExercisePerMuscleGroup } from '$lib/common/commonExercises';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -232,16 +233,24 @@
 	// Spaces get past `required` but aren't a name
 	let triedBlankName = $state(false);
 	let nameIsBlank = $derived(triedBlankName && !name.trim());
+	let formEl: HTMLFormElement | undefined = $state();
+
+	async function revealAlert() {
+		await tick();
+		formEl?.querySelector('[role=alert]')?.scrollIntoView({ block: 'center' });
+	}
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		if (!name.trim()) {
 			triedBlankName = true;
+			await revealAlert();
 			return;
 		}
 		if (!targetMuscleGroup) return;
 		if (!repsOnly && hasMachineWeights && machineWeights.length === 0) {
 			triedNoMachineWeights = true;
+			await revealAlert();
 			return;
 		}
 		// Reps only, a machine's weights and a bodyweight share are all about weight: cardio has none
@@ -274,7 +283,7 @@
 	}
 </script>
 
-<form class="grid gap-4" onsubmit={submit}>
+<form bind:this={formEl} class="grid gap-4" onsubmit={submit}>
 	<div class="grid gap-1.5">
 		<Label for="exercise-form-name">Name</Label>
 		<Input

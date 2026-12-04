@@ -11,6 +11,8 @@ What changed in MyFit, newest first.
   desktop so you don't have to scroll the whole form to reach them.
 - Swiping down, tapping outside, or pressing Escape no longer closes those exercise forms by accident and drops what
   you typed; use Discard / Cancel (or Close on desktop) to leave.
+- Non-dismissible dialogs (including Terms of Service) now also stay open on desktop when you press Escape or click
+  outside, matching phone.
 - Duplicate exercise now shows `<original name> (2)` as the grey placeholder hint in the empty Name box.
 
 ### Fixed
