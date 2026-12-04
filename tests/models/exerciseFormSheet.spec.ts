@@ -241,3 +241,72 @@ test.describe('desktop (1280px)', () => {
 		await expect(edit).toHaveCount(0);
 	});
 });
+
+// On touch screens, melt-ui hands the tap's click event to the parent sheet's onOutsideClick handler;
+// calling event.preventDefault() there cancels the Create exercise button's form submit.
+test.describe('mobile touch (390px)', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+	test('Quick add: real touch taps pick muscle group, ignore backdrop tap, save New exercise, and still allow outside tap on Add exercises afterwards', async ({
+		page
+	}) => {
+		await page.goto('/workouts');
+		await page.getByLabel('create-workout').tap();
+		await page.getByPlaceholder('Type here').fill('80');
+		if (await page.getByRole('radio', { name: /^Blank workout/ }).count()) await pickRoutine(page, 'Blank workout');
+		await page.getByRole('button', { name: 'Next' }).tap();
+		await page.waitForURL(/\/workouts\/manage\/exercises/);
+
+		await page.getByLabel('add-exercise').tap();
+		const sheet = page.getByRole('dialog').filter({ hasText: 'Add exercises' });
+		await sheet.getByRole('button', { name: 'New exercise', exact: true }).tap();
+
+		const form = page.getByRole('dialog', { name: 'New exercise', exact: true });
+		await expect(form).toBeVisible();
+		await expect(form).toHaveAttribute('data-vaul-drawer-visible', 'true');
+		await form.getByLabel('Name', { exact: true }).fill('Wall balls');
+
+		// Tap the portalled muscle-group Select (the case onOutsideClick was originally added for)
+		await form.getByRole('combobox', { name: 'Primary muscle group', exact: true }).tap();
+		await page.getByRole('option', { name: 'Chest', exact: true }).tap();
+		await expect(form.getByRole('combobox', { name: 'Primary muscle group', exact: true })).toContainText('Chest');
+
+		// Tapping the dimmed backdrop above the form must keep it open with typed values intact
+		const formBox = await form.boundingBox();
+		expect(formBox).not.toBeNull();
+		await page.touchscreen.tap(195, Math.max(8, Math.floor(formBox!.y / 2)));
+		await page.waitForTimeout(600);
+		await expect(form).toBeVisible();
+		await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Wall balls');
+
+		// Tapping Create exercise must actually submit and save
+		await form.getByRole('button', { name: 'Create exercise', exact: true }).tap();
+		await expect(page.getByText('Exercise created', { exact: true })).toBeVisible();
+		await expect(form).toHaveCount(0);
+		await expect(sheet.getByRole('checkbox', { name: 'Wall balls', exact: true })).toBeChecked();
+
+		// Once New exercise closes, tapping outside Add exercises still closes Add exercises normally
+		const sheetBox = await sheet.boundingBox();
+		expect(sheetBox).not.toBeNull();
+		await page.touchscreen.tap(195, Math.max(8, Math.floor(sheetBox!.y / 2)));
+		await expect(sheet).toHaveCount(0);
+	});
+
+	test('Routine drawer: real touch taps pick muscle group and save New exercise', async ({ page, userData }) => {
+		await seedExerciseAndRoutine(userData.userId);
+		await page.goto('/exercise-splits/edit?routine=Pull%20A');
+		await page.getByLabel('add-exercise').tap();
+		await openExercisePicker(page);
+		await page.getByRole('button', { name: 'New exercise', exact: true }).tap();
+
+		const form = page.getByRole('dialog', { name: 'New exercise', exact: true });
+		await expect(form).toBeVisible();
+		await form.getByLabel('Name', { exact: true }).fill('Cable pullover');
+		await form.getByRole('combobox', { name: 'Primary muscle group', exact: true }).tap();
+		await page.getByRole('option', { name: 'Lats', exact: true }).tap();
+		await form.getByRole('button', { name: 'Create exercise', exact: true }).tap();
+
+		await expect(form).toHaveCount(0);
+		await expect(page.getByLabel('Pick an exercise')).toHaveText('Cable pullover');
+	});
+});

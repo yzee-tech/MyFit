@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '../fixtures';
+import { test, expect, type Locator, type Page } from '../fixtures';
 import { createExercises, pickRoutine } from './commonFunctions';
 
 async function watchSearchFocus(page: Page) {
@@ -29,27 +29,30 @@ for (const viewport of [
 	{ width: 390, height: 844 },
 	{ width: 1280, height: 900 }
 ]) {
+	const isMobile = viewport.width < 768;
+	const press = (locator: Locator) => (isMobile ? locator.tap() : locator.click());
+
 	test.describe(`Quick add focus at ${viewport.width}px`, () => {
-		test.use({ viewport });
+		test.use({ viewport, hasTouch: isMobile });
 
 		test.describe('save and retry', () => {
 			test.use({ serviceWorkers: 'block' });
 			test('retrying creation returns focus to the list and keeps earlier ticks', async ({ page, userData }) => {
 				await createExercises(userData.userId, [{ name: 'Focus row', targetMuscleGroup: 'Traps' }]);
 				const sheet = await openPicker(page);
-				await sheet.getByRole('checkbox', { name: 'Focus row', exact: true }).click();
+				await press(sheet.getByRole('checkbox', { name: 'Focus row', exact: true }));
 				const search = sheet.getByPlaceholder('Search your exercises');
 				await search.fill('Focus');
-				await sheet.getByRole('button', { name: 'New exercise', exact: true }).click();
+				await press(sheet.getByRole('button', { name: 'New exercise', exact: true }));
 				const form = page.getByRole('dialog', { name: 'New exercise', exact: true });
 				await form.getByLabel('Name', { exact: true }).fill('Focus curl');
-				await form.getByRole('combobox', { name: 'Primary muscle group', exact: true }).click();
-				await page.getByRole('option', { name: 'Biceps', exact: true }).click();
+				await press(form.getByRole('combobox', { name: 'Primary muscle group', exact: true }));
+				await press(page.getByRole('option', { name: 'Biceps', exact: true }));
 				// Leave a text field focused, as with the soft keyboard on a phone.
 				await form.getByLabel('Exercise note').fill('Keep this note');
 				// One failed attempt and its retry share this form, at both viewport widths.
 				await page.route('**/trpc/exercises.create*', (route) => route.abort(), { times: 1 });
-				await form.getByRole('button', { name: 'Create exercise', exact: true }).click();
+				await press(form.getByRole('button', { name: 'Create exercise', exact: true }));
 				await expect(page.getByText('Failed to fetch', { exact: true })).toBeVisible();
 				await expect(form).toBeVisible();
 				await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Focus curl');
@@ -58,7 +61,7 @@ for (const viewport of [
 				// Restore a focused text input before the successful retry, as with the phone keyboard.
 				await form.getByLabel('Exercise note').focus();
 				await watchSearchFocus(page);
-				await form.getByRole('button', { name: 'Create exercise', exact: true }).click();
+				await press(form.getByRole('button', { name: 'Create exercise', exact: true }));
 				await expect(form).toHaveCount(0);
 				await expect(sheet.getByTestId('quick-add-list')).toBeFocused();
 				await expect(search).not.toBeFocused();
@@ -70,7 +73,7 @@ for (const viewport of [
 				await page.mouse.move(0, 0);
 				await expect(page.getByText('Exercise created', { exact: true })).toBeHidden();
 				await expect(search).toHaveAttribute('data-return-focus-count', '0');
-				await sheet.getByRole('button', { name: 'Add 2 exercises', exact: true }).click();
+				await press(sheet.getByRole('button', { name: 'Add 2 exercises', exact: true }));
 				await expect(sheet).toHaveCount(0);
 				await expect(page.getByTestId(/-summary$/)).toHaveCount(2);
 			});
@@ -84,27 +87,26 @@ for (const viewport of [
 			const sheet = await openPicker(page);
 			const search = sheet.getByPlaceholder('Search your exercises');
 			await search.fill('Focus');
-			await sheet.getByRole('button', { name: 'New exercise', exact: true }).click();
+			await press(sheet.getByRole('button', { name: 'New exercise', exact: true }));
 			const form = page.getByRole('dialog', { name: 'New exercise', exact: true });
 			await form.getByLabel('Name', { exact: true }).fill('Not saved');
 			await watchSearchFocus(page);
-			await form.getByRole('button', { name: viewport.width < 768 ? 'Cancel' : 'Close', exact: true }).click();
+			await press(form.getByRole('button', { name: 'Cancel', exact: true }));
 			await expect(form).toHaveCount(0);
 			await expect(sheet.getByTestId('quick-add-list')).toBeFocused();
 			await expect(search).toHaveValue('Focus');
 			await expect(search).toHaveAttribute('data-return-focus-count', '0');
 			await expect(sheet.getByRole('checkbox', { name: 'Focus row', exact: true })).not.toBeChecked();
-			await sheet.getByRole('button', { name: 'New exercise', exact: true }).click();
+			await press(sheet.getByRole('button', { name: 'New exercise', exact: true }));
 			await form.getByLabel('Name', { exact: true }).fill('Focus row');
-			await form
-				.getByTestId('existing-exercise-matches')
-				.getByRole('button', { name: 'Focus row', exact: true })
-				.click();
+			await press(
+				form.getByTestId('existing-exercise-matches').getByRole('button', { name: 'Focus row', exact: true })
+			);
 			await expect(form).toHaveCount(0);
 			await expect(sheet.getByTestId('quick-add-list')).toBeFocused();
 			await expect(sheet.getByRole('checkbox', { name: 'Focus row', exact: true })).toBeChecked();
 			await expect(search).toHaveAttribute('data-return-focus-count', '0');
-			await sheet.getByRole('button', { name: 'Clear search' }).click();
+			await press(sheet.getByRole('button', { name: 'Clear search' }));
 			await expect(search).toHaveValue('');
 			await expect(search).toBeFocused();
 		});
