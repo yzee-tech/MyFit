@@ -285,13 +285,15 @@ test.describe('mobile touch (390px)', () => {
 		await expect(form).toHaveCount(0);
 		await expect(sheet.getByRole('checkbox', { name: 'Wall balls', exact: true })).toBeChecked();
 
-		// Once New exercise (and its fading overlay) closes and focus returns to the sheet,
-		// tapping outside Add exercises still closes Add exercises normally.
-		// Tap (8, 8) in the top-left backdrop margin so the tap cannot land on the centered "Exercise created" toast.
+		// Once New exercise closes, QuickAddSheet flips closeOnOutsideClick back to true, which re-runs
+		// melt-ui's useModal (it re-registers the modal after a 100ms sleep). Tap in the top-left backdrop
+		// margin (away from the centered toast) until the sheet closes.
 		await expect(page.locator('[data-vaul-overlay]')).toHaveCount(0);
 		await expect(sheet.getByTestId('quick-add-list')).toBeFocused();
-		await page.touchscreen.tap(8, 8);
-		await expect(sheet).toHaveCount(0);
+		await expect(async () => {
+			await page.touchscreen.tap(8, 8);
+			await expect(sheet).toHaveCount(0, { timeout: 500 });
+		}).toPass();
 	});
 
 	test('Routine drawer: real touch taps pick muscle group and save New exercise', async ({ page, userData }) => {
