@@ -47,13 +47,11 @@ const workout = (
 	id: string,
 	startedAt: string | Date,
 	exercises: ExerciseInput[],
-	opts: { userBodyweight?: number; isDeload?: boolean; countsForProgression?: boolean } = {}
+	opts: { userBodyweight?: number } = {}
 ): PersonalRecordWorkout => ({
 	id,
 	startedAt: typeof startedAt === 'string' ? new Date(startedAt) : startedAt,
 	userBodyweight: opts.userBodyweight ?? 80,
-	isDeload: opts.isDeload ?? false,
-	countsForProgression: opts.countsForProgression ?? true,
 	workoutExercises: exercises.map((ex) => ({
 		exerciseId: ex.exerciseId === undefined ? `id:${ex.name}` : ex.exerciseId,
 		name: ex.name,
@@ -390,14 +388,31 @@ test('stored kg loads are compared directly without double-converting LB workout
 	expect(computePersonalRecords([prior, sameInKg], WINDOW).totalRecords).toBe(0);
 });
 
-test('countsForProgression=false and isDeload=true workouts still set personal records', () => {
+test('a win smaller than the display rounding is not a record', () => {
 	const prior = workout('w0', new Date(2026, 9, 5, 10, 0), [{ name: 'Squat', sets: [set(100, 5, 0)] }]);
-	const offProg = workout('w1', new Date(2026, 11, 1, 10, 0), [{ name: 'Squat', sets: [set(105, 5, 0)] }], {
-		countsForProgression: false,
-		isDeload: true
-	});
-	const res = computePersonalRecords([prior, offProg], WINDOW);
-	expect(res.rows.length).toBe(1);
+	const hair = workout('w1', new Date(2026, 11, 1, 10, 0), [{ name: 'Squat', sets: [set(100.0004, 5, 0)] }]);
+	expect(computePersonalRecords([prior, hair], WINDOW).totalRecords).toBe(0);
+	const real = workout('w2', new Date(2026, 11, 1, 10, 0), [{ name: 'Squat', sets: [set(100.5, 5, 0)] }]);
+	expect(computePersonalRecords([prior, real], WINDOW).totalRecords).toBeGreaterThan(0);
+});
+
+test('a clock change inside the week does not move a late-night workout to another day', () => {
+	// Phone in New York: the clocks went back on Sun Nov 1 2026, so the week's days have different offsets
+	const days = [
+		{ key: '2026-10-30', start: new Date('2026-10-30T04:00:00Z') }, // UTC-4
+		{ key: '2026-10-31', start: new Date('2026-10-31T04:00:00Z') },
+		{ key: '2026-11-01', start: new Date('2026-11-01T04:00:00Z') },
+		{ key: '2026-11-02', start: new Date('2026-11-02T05:00:00Z') }, // UTC-5
+		{ key: '2026-11-03', start: new Date('2026-11-03T05:00:00Z') },
+		{ key: '2026-11-04', start: new Date('2026-11-04T05:00:00Z') },
+		{ key: '2026-11-05', start: new Date('2026-11-05T05:00:00Z') }
+	];
+	const win = { from: days[0].start, to: new Date('2026-11-06T03:00:00Z') };
+	const prior = workout('w0', '2026-10-01T15:00:00Z', [{ name: 'Squat', sets: [set(100, 5, 0)] }]);
+	// 23:30 on Oct 31 local (UTC-4) is 03:30Z Nov 1: one offset taken from today (UTC-5) would call it Oct 30
+	const late = workout('w1', '2026-11-01T03:30:00Z', [{ name: 'Squat', sets: [set(110, 5, 0)] }]);
+	const res = computePersonalRecords([prior, late], win, { days, utcOffsetMinutes: 300 });
+	expect(res.rows[0].dayKey).toBe('2026-10-31');
 });
 
 test('recompute after deleting a record workout promotes the remaining workout or clears the PR', () => {
@@ -507,4 +522,8 @@ test('localStorage cache drops rows whose record date has aged out of the rollin
 	expect(moved?.rows.length).toBe(1);
 	expect(moved?.rows[0].dayKey).toBe('2026-12-03');
 	expect(moved?.totalRecords).toBe(initial.rows[0].kind === 'exercise' ? initial.rows[0].items.length : 1);
+
+	// A save from another version of the card is ignored
+	store.set('personalRecords:u2', JSON.stringify({ rows: initial.rows }));
+	expect(readPersonalRecordsCache(storage, 'u2', new Date(2026, 10, 29), new Date(2026, 11, 5, 12))).toBeNull();
 });

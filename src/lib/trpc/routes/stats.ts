@@ -48,7 +48,12 @@ const personalRecordsInput = z
 	.strictObject({
 		from: date,
 		to: date,
-		utcOffsetMinutes: z.number().int().min(-840).max(840).optional()
+		utcOffsetMinutes: z.number().int().min(-840).max(840).optional(),
+		// The phone's local days in the window, each with its own midnight (a clock change can fall inside the week)
+		days: z
+			.array(z.strictObject({ key: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), start: date }))
+			.max(8)
+			.optional()
 	})
 	.superRefine((input, ctx) => {
 		if (!(+input.from < +input.to)) ctx.addIssue({ code: 'custom', message: 'from must be before to' });
@@ -95,8 +100,6 @@ export const stats = t.router({
 					id: true,
 					startedAt: true,
 					userBodyweight: true,
-					isDeload: true,
-					countsForProgression: true,
 					workoutExercises: {
 						select: {
 							exerciseId: true,
@@ -140,7 +143,8 @@ export const stats = t.router({
 			{
 				homeWeightUnit: userSettings?.homeWeightUnit ?? 'KG',
 				assistanceWeightSetIds: new Set(assistanceWeightSets.map((ws) => ws.id)),
-				utcOffsetMinutes: input.utcOffsetMinutes
+				utcOffsetMinutes: input.utcOffsetMinutes,
+				days: input.days
 			}
 		);
 	}),

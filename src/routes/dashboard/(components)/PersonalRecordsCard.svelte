@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import H3 from '$lib/components/ui/typography/H3.svelte';
-	import { trpc } from '$lib/trpc/client';
+	import { trpcSolo } from '$lib/trpc/client';
 	import {
 		formatMilestoneSummary,
 		formatPersonalRecordItem,
 		formatPrevDate,
 		formatRecordDay,
+		personalRecordsDays,
 		personalRecordsWindow,
 		type PersonalRecordsResult
 	} from '$lib/utils/personalRecords';
@@ -37,10 +38,11 @@
 		}
 
 		try {
-			const fresh = await trpc().stats.personalRecords.query({
+			const fresh = await trpcSolo().stats.personalRecords.query({
 				from: window.from,
 				to: window.to,
-				utcOffsetMinutes: now.getTimezoneOffset()
+				utcOffsetMinutes: now.getTimezoneOffset(),
+				days: personalRecordsDays(now)
 			});
 			result = fresh;
 			if (userId) savePersonalRecordsCache(localStorage, userId, fresh);

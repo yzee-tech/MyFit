@@ -140,7 +140,7 @@ test.describe('Dashboard week strip: the saved checks', () => {
 		// The phone has Thursday saved from the last open; the server will say only Monday is done
 		await seedWeekChecks(page, userId, week.from, [4]);
 
-		const held = await holdFirstResponse(page, /\/trpc\/.*stats\.weekWorkoutTimes/);
+		const held = await holdFirstResponse(page, /\/trpc\/stats\.weekWorkoutTimes/);
 		await page.goto('/dashboard');
 		await held.seen;
 		// The server's answer is still held back, so these checks come from the save
@@ -171,7 +171,7 @@ test.describe('Dashboard week strip: the saved checks', () => {
 		nextSunday.setHours(12);
 		await page.clock.setFixedTime(nextSunday);
 
-		const held = await holdFirstResponse(page, /\/trpc\/.*stats\.weekWorkoutTimes/);
+		const held = await holdFirstResponse(page, /\/trpc\/stats\.weekWorkoutTimes/);
 		await page.goto('/dashboard');
 		await held.seen;
 		// The answer is still held back: last week's save must not show, not even for a moment
@@ -207,10 +207,10 @@ test.describe('Dashboard week strip: the saved checks', () => {
 		await page.clock.setFixedTime(midday);
 		const week = sundayWeek(midday);
 		await seedWeekChecks(page, userId, week.from, [2]);
-		await page.route(/\/trpc\/.*stats\.weekWorkoutTimes/, (route) => route.abort());
+		await page.route(/\/trpc\/stats\.weekWorkoutTimes/, (route) => route.abort());
 
 		// Listening before the navigation: the request can fire the moment the strip mounts
-		const requested = page.waitForRequest(/\/trpc\/.*stats\.weekWorkoutTimes/);
+		const requested = page.waitForRequest(/\/trpc\/stats\.weekWorkoutTimes/);
 		await page.goto('/dashboard');
 		await requested;
 		// The request failed: the saved checks stay on screen and in storage
@@ -236,7 +236,7 @@ test.describe('Dashboard week strip: the saved checks', () => {
 		// Both days are saved from the last open, and the server will say both too
 		await seedWeekChecks(page, userId, week.from, [1, 5]);
 
-		const held = await holdFirstResponse(page, /\/trpc\/.*stats\.weekWorkoutTimes/);
+		const held = await holdFirstResponse(page, /\/trpc\/stats\.weekWorkoutTimes/);
 		await page.goto('/dashboard');
 		await held.seen;
 		// Saved, with the answer still held: Monday shows, Friday does not
@@ -367,6 +367,11 @@ test.describe('Dashboard personal records card', () => {
 		midday.setHours(12, 0, 0, 0);
 		await page.clock.setFixedTime(midday);
 
+		const trpcUrls: string[] = [];
+		page.on('request', (request) => {
+			if (request.url().includes('/trpc/')) trpcUrls.push(request.url());
+		});
+
 		// Empty history -> hidden
 		await page.goto('/dashboard');
 		await expect(page.getByTestId('week-strip')).toBeVisible();
@@ -398,10 +403,15 @@ test.describe('Dashboard personal records card', () => {
 			}
 		});
 
-		const doneResp = page.waitForResponse(/\/trpc\/.*stats\.personalRecords/);
+		const doneResp = page.waitForResponse(/\/trpc\/stats\.personalRecords/);
 		await page.goto('/dashboard');
 		await doneResp;
 		await expect(page.getByTestId('personal-records-section')).toHaveCount(0);
+		// The records ask on their own, so the week strip's answer never waits on them
+		expect(trpcUrls.some((url) => url.includes('stats.weekWorkoutTimes'))).toBe(true);
+		expect(trpcUrls.filter((url) => url.includes('stats.personalRecords') && url.includes('weekWorkoutTimes'))).toEqual(
+			[]
+		);
 	});
 
 	test('renders combined PR rows, milestone row, 3-row collapse + Show all / Show less, and navigates to stats & workout', async ({
@@ -601,7 +611,7 @@ test.describe('Dashboard personal records card', () => {
 		await expect(page).toHaveURL(new RegExp(`/workouts/${tenthWorkout.id}$`));
 
 		// Back on dashboard: cached rows appear immediately even while tRPC response is held
-		const held = await holdFirstResponse(page, /\/trpc\/.*stats\.personalRecords/);
+		const held = await holdFirstResponse(page, /\/trpc\/stats\.personalRecords/);
 		await page.goto('/dashboard');
 		await held.seen;
 		await expect(page.getByTestId('personal-record-row')).toHaveCount(3);

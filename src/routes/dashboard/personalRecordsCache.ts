@@ -5,7 +5,11 @@
  */
 import { localDateKey, type PersonalRecordRow, type PersonalRecordsResult } from '$lib/utils/personalRecords';
 
+/** Bump when the saved shape changes: a save with another version is ignored and replaced on the next answer */
+export const PERSONAL_RECORDS_CACHE_VERSION = 1;
+
 export type SavedPersonalRecords = {
+	version: number;
 	rows: PersonalRecordRow[];
 };
 
@@ -29,7 +33,7 @@ export function readPersonalRecordsCache(
 		const raw = storage.getItem(personalRecordsCacheKey(userId));
 		if (!raw) return null;
 		const parsed = JSON.parse(raw) as SavedPersonalRecords;
-		if (!parsed || !Array.isArray(parsed.rows)) return null;
+		if (!parsed || parsed.version !== PERSONAL_RECORDS_CACHE_VERSION || !Array.isArray(parsed.rows)) return null;
 		const minDayKey = localDateKey(windowFrom);
 		const maxDayKey = localDateKey(windowTo);
 		const rows = parsed.rows.filter(
@@ -53,7 +57,7 @@ export function savePersonalRecordsCache(
 	result: PersonalRecordsResult
 ): void {
 	try {
-		const value: SavedPersonalRecords = { rows: result.rows };
+		const value: SavedPersonalRecords = { version: PERSONAL_RECORDS_CACHE_VERSION, rows: result.rows };
 		storage.setItem(personalRecordsCacheKey(userId), JSON.stringify(value));
 	} catch {
 		// Full or blocked storage falls back to waiting on the network next open

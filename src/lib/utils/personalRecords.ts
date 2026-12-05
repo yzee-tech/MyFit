@@ -77,8 +77,6 @@ export type PersonalRecordWorkout = {
 	id: string;
 	startedAt: Date | string;
 	userBodyweight: number;
-	isDeload?: boolean;
-	countsForProgression?: boolean;
 	workoutExercises: PersonalRecordWorkoutExercise[];
 };
 
@@ -287,11 +285,60 @@ export function offsetDateKey(date: Date, utcOffsetMinutes: number): string {
 	return `${shifted.getUTCFullYear()}-${month}-${day}`;
 }
 
+/** True when the new and previous values read the same once rounded for display */
+function sameWhenShown(item: PersonalRecordItem, unit: WeightUnit, distanceUnit: DistanceUnit): boolean {
+	switch (item.type) {
+		case '1rm':
+		case 'weight':
+		case 'setVolume':
+		case 'sessionVolume':
+			return roundWeight(fromKg(item.valueKg, unit)) === roundWeight(fromKg(item.prevValueKg, unit));
+		case 'distance':
+			return (
+				roundDistance(fromMeters(item.valueMeters, distanceUnit)) ===
+				roundDistance(fromMeters(item.prevValueMeters, distanceUnit))
+			);
+		default:
+			return false;
+	}
+}
+
+/** One local calendar day of the phone's window: its YYYY-MM-DD and the instant its local midnight starts */
+export type PersonalRecordsDay = { key: string; start: Date };
+
+/**
+ * The window's local days, each with its own midnight. A clock change inside the week moves the offset
+ * part-way through, so each day is placed by its own midnight and not by one offset for the whole week.
+ */
+export function personalRecordsDays(now: Date): PersonalRecordsDay[] {
+	const first = personalRecordsWindow(now).from;
+	return Array.from({ length: 7 }, (_, i) => {
+		const start = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i);
+		return { key: localDateKey(start), start };
+	});
+}
+
+/** Day key for an instant from the phone's own day starts; earlier instants use `fallbackOffsetMinutes` */
+function dayKeyFromStarts(days: readonly PersonalRecordsDay[], fallbackOffsetMinutes: number): (d: Date) => string {
+	const sortedDays = [...days].sort((a, b) => a.start.getTime() - b.start.getTime());
+	return (date) => {
+		const ms = date.getTime();
+		let found: PersonalRecordsDay | undefined;
+		for (const day of sortedDays) {
+			if (day.start.getTime() <= ms) found = day;
+			else break;
+		}
+		return found ? found.key : offsetDateKey(date, fallbackOffsetMinutes);
+	};
+}
+
 export type ComputePersonalRecordsOptions = {
 	homeWeightUnit?: WeightUnit;
 	assistanceWeightSetIds?: ReadonlySet<string>;
 	/** Client `new Date().getTimezoneOffset()` so server day keys match the phone's local calendar */
 	utcOffsetMinutes?: number;
+	/** The phone's window days (see personalRecordsDays); they take priority over utcOffsetMinutes inside the window */
+	days?: readonly PersonalRecordsDay[];
 	/** Optional day-key function; defaults to offsetDateKey (when utcOffsetMinutes given) or localDateKey */
 	dayKeyOf?: (date: Date) => string;
 };
@@ -318,9 +365,11 @@ export function computePersonalRecords(
 	const assistanceIds = options.assistanceWeightSetIds ?? new Set<string>();
 	const dayKeyOf =
 		options.dayKeyOf ??
-		(typeof options.utcOffsetMinutes === 'number'
-			? (d: Date) => offsetDateKey(d, options.utcOffsetMinutes!)
-			: localDateKey);
+		(options.days && options.days.length > 0
+			? dayKeyFromStarts(options.days, options.utcOffsetMinutes ?? 0)
+			: typeof options.utcOffsetMinutes === 'number'
+				? (d: Date) => offsetDateKey(d, options.utcOffsetMinutes!)
+				: localDateKey);
 
 	const fromMs = window.from.getTime();
 	const toMs = window.to.getTime();
@@ -551,6 +600,8 @@ export function computePersonalRecords(
 				if (!prior) continue; // No earlier history before this day -> cannot set a PR
 
 				const recordItem = (item: PersonalRecordItem, rawValue: number) => {
+					// A win smaller than the display rounding would show as "100 kg, prev 100 kg": not a record
+					if (sameWhenShown(item, homeUnit, distanceUnitByKey.get(key) ?? 'KM')) return;
 					let entry = dayCandidates.get(key);
 					if (!entry) {
 						entry = { achievedAt: at, itemsByType: new Map() };
