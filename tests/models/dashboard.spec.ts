@@ -352,3 +352,274 @@ test('Dashboard chart: Light, Dark and System redraw it in the theme’s colours
 	await page.emulateMedia({ colorScheme: 'light' });
 	await expect.poll(() => brightness(canvas, fill)).toBeGreaterThan(180);
 });
+
+test.describe('Dashboard personal records card', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	test('hidden completely when 0 personal records exist, and shows no blank card on first-ever exercise log', async ({
+		page,
+		userData
+	}) => {
+		const userId = userData.userId;
+		await createExercises(userId, ['Back squat']);
+		const squat = await prisma.exercise.findFirstOrThrow({ where: { userId, name: 'Back squat' } });
+		const midday = new Date();
+		midday.setHours(12, 0, 0, 0);
+		await page.clock.setFixedTime(midday);
+
+		const trpcUrls: string[] = [];
+		page.on('request', (request) => {
+			if (request.url().includes('/trpc/')) trpcUrls.push(request.url());
+		});
+
+		// Empty history -> hidden
+		await page.goto('/dashboard');
+		await expect(page.getByTestId('week-strip')).toBeVisible();
+		await expect(page.getByTestId('personal-records-section')).toHaveCount(0);
+
+		// First-ever workout for Back squat -> still 0 PRs (no prior best to beat, and < 10 workouts)
+		const yesterday = new Date(midday);
+		yesterday.setDate(yesterday.getDate() - 1);
+		await prisma.workout.create({
+			data: {
+				userId,
+				userBodyweight: 80,
+				startedAt: yesterday,
+				endedAt: new Date(yesterday.getTime() + 1800000),
+				workoutExercises: {
+					create: [
+						{
+							exerciseIndex: 0,
+							exerciseId: squat.id,
+							name: squat.name,
+							targetMuscleGroup: squat.targetMuscleGroup,
+							setType: 'Straight',
+							repRangeStart: 5,
+							repRangeEnd: 8,
+							sets: { create: [{ setIndex: 0, reps: 5, load: 100, RIR: 1, skipped: false }] }
+						}
+					]
+				}
+			}
+		});
+
+		const doneResp = page.waitForResponse(/\/trpc\/stats\.personalRecords/);
+		await page.goto('/dashboard');
+		await doneResp;
+		await expect(page.getByTestId('personal-records-section')).toHaveCount(0);
+		// The records ask on their own, so the week strip's answer never waits on them
+		expect(trpcUrls.some((url) => url.includes('stats.weekWorkoutTimes'))).toBe(true);
+		expect(trpcUrls.filter((url) => url.includes('stats.personalRecords') && url.includes('weekWorkoutTimes'))).toEqual(
+			[]
+		);
+	});
+
+	test('renders combined PR rows, milestone row, 3-row collapse + Show all / Show less, and navigates to stats & workout', async ({
+		page,
+		userData
+	}) => {
+		const userId = userData.userId;
+		await page.setViewportSize({ width: 390, height: 844 });
+		const names = ['Back squat', 'Deadlift', 'Bench press', 'Barbell curl'] as const;
+		await createExercises(userId, [...names]);
+		const [squat, deadlift, bench, curl] = await Promise.all(
+			names.map((name) => prisma.exercise.findFirstOrThrow({ where: { userId, name } }))
+		);
+
+		const midday = new Date();
+		midday.setHours(12, 0, 0, 0);
+		await page.clock.setFixedTime(midday);
+
+		const daysAgo = (n: number) => {
+			const d = new Date(midday);
+			d.setDate(d.getDate() - n);
+			return d;
+		};
+
+		// 9 prior workouts before the 7-day window so the next workout crosses the 10th-workout milestone
+		// and sets baselines for all 4 exercises
+		for (let i = 0; i < 9; i++) {
+			const at = daysAgo(20 - i);
+			await prisma.workout.create({
+				data: {
+					userId,
+					userBodyweight: 80,
+					startedAt: at,
+					endedAt: new Date(at.getTime() + 1800000),
+					workoutExercises:
+						i === 0
+							? {
+									create: [
+										{
+											exerciseIndex: 0,
+											exerciseId: squat.id,
+											name: squat.name,
+											targetMuscleGroup: squat.targetMuscleGroup,
+											setType: 'Straight',
+											repRangeStart: 5,
+											repRangeEnd: 8,
+											sets: { create: [{ setIndex: 0, reps: 5, load: 95, RIR: 1, skipped: false }] }
+										},
+										{
+											exerciseIndex: 1,
+											exerciseId: deadlift.id,
+											name: deadlift.name,
+											targetMuscleGroup: deadlift.targetMuscleGroup,
+											setType: 'Straight',
+											repRangeStart: 5,
+											repRangeEnd: 8,
+											sets: { create: [{ setIndex: 0, reps: 5, load: 140, RIR: 1, skipped: false }] }
+										},
+										{
+											exerciseIndex: 2,
+											exerciseId: bench.id,
+											name: bench.name,
+											targetMuscleGroup: bench.targetMuscleGroup,
+											setType: 'Straight',
+											repRangeStart: 5,
+											repRangeEnd: 8,
+											sets: { create: [{ setIndex: 0, reps: 5, load: 75, RIR: 1, skipped: false }] }
+										},
+										{
+											exerciseIndex: 3,
+											exerciseId: curl.id,
+											name: curl.name,
+											targetMuscleGroup: curl.targetMuscleGroup,
+											setType: 'Straight',
+											repRangeStart: 8,
+											repRangeEnd: 12,
+											sets: { create: [{ setIndex: 0, reps: 10, load: 25, RIR: 1, skipped: false }] }
+										}
+									]
+								}
+							: undefined
+				}
+			});
+		}
+
+		// 10th workout (3 days ago): crosses 10th Workout Milestone + Curl PR
+		const tenthAt = daysAgo(3);
+		const tenthWorkout = await prisma.workout.create({
+			data: {
+				userId,
+				userBodyweight: 80,
+				startedAt: tenthAt,
+				endedAt: new Date(tenthAt.getTime() + 1800000),
+				workoutExercises: {
+					create: [
+						{
+							exerciseIndex: 0,
+							exerciseId: curl.id,
+							name: curl.name,
+							targetMuscleGroup: curl.targetMuscleGroup,
+							setType: 'Straight',
+							repRangeStart: 8,
+							repRangeEnd: 12,
+							sets: { create: [{ setIndex: 0, reps: 10, load: 30, RIR: 1, skipped: false }] }
+						}
+					]
+				}
+			}
+		});
+
+		// 11th workout (2 days ago): Bench + Deadlift PRs
+		const eleventhAt = daysAgo(2);
+		await prisma.workout.create({
+			data: {
+				userId,
+				userBodyweight: 80,
+				startedAt: eleventhAt,
+				endedAt: new Date(eleventhAt.getTime() + 1800000),
+				workoutExercises: {
+					create: [
+						{
+							exerciseIndex: 0,
+							exerciseId: bench.id,
+							name: bench.name,
+							targetMuscleGroup: bench.targetMuscleGroup,
+							setType: 'Straight',
+							repRangeStart: 5,
+							repRangeEnd: 8,
+							sets: { create: [{ setIndex: 0, reps: 5, load: 80, RIR: 1, skipped: false }] }
+						},
+						{
+							exerciseIndex: 1,
+							exerciseId: deadlift.id,
+							name: deadlift.name,
+							targetMuscleGroup: deadlift.targetMuscleGroup,
+							setType: 'Straight',
+							repRangeStart: 5,
+							repRangeEnd: 8,
+							sets: { create: [{ setIndex: 0, reps: 5, load: 150, RIR: 1, skipped: false }] }
+						}
+					]
+				}
+			}
+		});
+
+		// 12th workout (yesterday): Back squat sets combined PRs (1RM + Weight + Set Volume + Session Volume)
+		const twelfthAt = daysAgo(1);
+		await prisma.workout.create({
+			data: {
+				userId,
+				userBodyweight: 80,
+				startedAt: twelfthAt,
+				endedAt: new Date(twelfthAt.getTime() + 1800000),
+				workoutExercises: {
+					create: [
+						{
+							exerciseIndex: 0,
+							exerciseId: squat.id,
+							name: squat.name,
+							targetMuscleGroup: squat.targetMuscleGroup,
+							setType: 'Straight',
+							repRangeStart: 5,
+							repRangeEnd: 8,
+							sets: { create: [{ setIndex: 0, reps: 5, load: 100, RIR: 1, skipped: false }] }
+						}
+					]
+				}
+			}
+		});
+
+		await page.goto('/dashboard');
+		const section = page.getByTestId('personal-records-section');
+		await expect(section).toBeVisible();
+		await expect(section).toContainText('Personal records · past 7 days');
+
+		// 4 exercises × 4 PRs each (1RM, Weight, Set Volume, Session Volume) + 1 Workout Milestone = 17 records across 5 rows
+		await expect(page.getByTestId('personal-records-count')).toHaveText('17');
+		// Collapsed to 3 rows by default so Active mesocycle block stays visible on 390px phone
+		const rows = page.getByTestId('personal-record-row');
+		await expect(rows).toHaveCount(3);
+		await expect(rows.first()).toContainText('PR 1RM · Weight · Set Volume · Session Volume');
+		await expect(rows.first()).toContainText('Back squat');
+
+		const toggle = page.getByTestId('personal-records-toggle');
+		await expect(toggle).toHaveText('Show all 17 records');
+		await toggle.click();
+		await expect(rows).toHaveCount(5);
+		await expect(toggle).toHaveText('Show less');
+
+		// Milestone row has no delta pill and links to the 10th workout
+		const milestoneRow = rows.filter({ hasText: 'Workout Milestone' });
+		await expect(milestoneRow).toContainText('10th workout completed');
+		await expect(milestoneRow.getByTestId('personal-record-delta')).toHaveCount(0);
+
+		// Tapping milestone navigates to that workout's page
+		await milestoneRow.click();
+		await expect(page).toHaveURL(new RegExp(`/workouts/${tenthWorkout.id}$`));
+
+		// Back on dashboard: cached rows appear immediately even while tRPC response is held
+		const held = await holdFirstResponse(page, /\/trpc\/stats\.personalRecords/);
+		await page.goto('/dashboard');
+		await held.seen;
+		await expect(page.getByTestId('personal-record-row')).toHaveCount(3);
+		await held.release();
+
+		// Tapping Back squat PR row opens /stats?exercise=Back+squat and loads Back squat stats
+		await page.getByTestId('personal-record-row').first().click();
+		await expect(page).toHaveURL(/\/stats\?exercise=Back(\+|%20)squat/);
+		await expect(page.getByRole('combobox')).toContainText('Back squat');
+	});
+});
