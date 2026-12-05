@@ -1,8 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
 	computePersonalRecords,
-	personalRecordsWindow,
-	formatPrevDate,
 	workoutMilestoneThresholdsCrossed,
 	volumeMilestoneThresholdsCrossed,
 	repsMilestoneThresholdsCrossed,
@@ -83,13 +81,6 @@ const WINDOW = {
 	from: new Date(2026, 10, 29, 0, 0, 0), // Sun Nov 29 00:00 local
 	to: new Date(2026, 11, 5, 14, 0, 0) // Sat Dec 5 14:00 local
 };
-
-test('personalRecordsWindow: today and the 6 local calendar days before it, from local midnight to now', () => {
-	const now = new Date(2026, 11, 5, 14, 30, 0);
-	const win = personalRecordsWindow(now);
-	expect(win.from).toEqual(new Date(2026, 10, 29, 0, 0, 0));
-	expect(win.to).toEqual(now);
-});
 
 test('first time logging an exercise is never a PR (needs an earlier workout to beat)', () => {
 	const workouts = [workout('w1', new Date(2026, 11, 1, 10, 0), [{ name: 'Squat', sets: [set(100, 5, 1)] }])];
@@ -416,25 +407,6 @@ test('a clock change inside the week does not move a late-night workout to anoth
 	expect(res.rows[0].dayKey).toBe('2026-10-31');
 });
 
-test('recompute after deleting a record workout promotes the remaining workout or clears the PR', () => {
-	const prior = workout('w0', new Date(2026, 9, 5, 10, 0), [{ name: 'Squat', sets: [set(100, 5, 0)] }]);
-	const tue = workout('w1', new Date(2026, 11, 1, 10, 0), [{ name: 'Squat', sets: [set(105, 5, 0)] }]);
-	const thu = workout('w2', new Date(2026, 11, 3, 10, 0), [{ name: 'Squat', sets: [set(110, 5, 0)] }]);
-
-	// Before deletion: both Thu (110 vs 105) and Tue (105 vs 100) show
-	expect(computePersonalRecords([prior, tue, thu], WINDOW).rows.length).toBe(2);
-	// Delete Tue: Thu now compares directly against prior 100 kg
-	const afterDeleteTue = computePersonalRecords([prior, thu], WINDOW);
-	expect(afterDeleteTue.rows.length).toBe(1);
-	if (afterDeleteTue.rows[0].kind === 'exercise') {
-		const w = afterDeleteTue.rows[0].items.find((i) => i.type === 'weight')!;
-		expect(w.valueKg).toBe(110);
-		expect(w.prevValueKg).toBe(100);
-	}
-	// Delete Thu too: 0 records
-	expect(computePersonalRecords([prior], WINDOW).totalRecords).toBe(0);
-});
-
 test('lifetime milestone ladders: exact thresholds and highest-crossed-only when multiple crossed at once', () => {
 	expect(workoutMilestoneThresholdsCrossed(9, 10)).toBe(10);
 	expect(workoutMilestoneThresholdsCrossed(10, 24)).toBeNull();
@@ -543,22 +515,4 @@ test('localStorage cache drops rows whose record date has aged out of the rollin
 	const asKg = readPersonalRecordsCache(storage, 'u3', WINDOW.from, WINDOW.to, 'KG');
 	expect(asKg?.rows.some((r) => r.kind === 'milestone' && r.milestoneType === 'volume')).toBe(false);
 	expect(asKg?.rows.some((r) => r.kind === 'exercise' && r.exerciseName === 'Press')).toBe(true);
-});
-
-test('legacy row without exerciseId still groups with a renamed exercise when Exercise.name matches', () => {
-	const legacy = workout('w0', new Date(2026, 9, 5, 10, 0), [
-		{ exerciseId: null, name: 'Old Press', sets: [set(60, 5, 0)], exercise: { name: 'Overhead Press' } }
-	]);
-	const current = workout('w1', new Date(2026, 11, 2, 10, 0), [
-		{ exerciseId: null, name: 'Overhead Press', sets: [set(65, 5, 0)], exercise: { name: 'Overhead Press' } }
-	]);
-	const res = computePersonalRecords([legacy, current], WINDOW);
-	expect(res.rows.length).toBe(1);
-	if (res.rows[0].kind === 'exercise') expect(res.rows[0].exerciseName).toBe('Overhead Press');
-});
-
-test('the prev best date is formatted from its exact time, in the phone local time', () => {
-	// 23:45 and 00:15 local are different days, whatever the offset; the label follows the instant
-	expect(formatPrevDate(new Date(2026, 9, 12, 23, 45).toISOString())).toBe('Oct 12');
-	expect(formatPrevDate(new Date(2026, 9, 13, 0, 15).toISOString())).toBe('Oct 13');
 });

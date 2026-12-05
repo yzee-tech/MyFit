@@ -20,6 +20,11 @@ What changed in MyFit, newest first.
 - The date shown for a previous best is worked out on your phone from the exact time of that workout, so it
   always matches your local day.
 
+### Fixed
+
+- If two of the card's background refreshes overlap, only the newest answer is shown and saved, so the card can't
+  briefly flip back to older records.
+
 ## 2026-12-03: exercise forms keep Save in view and stay open until you close them
 
 ### Changed

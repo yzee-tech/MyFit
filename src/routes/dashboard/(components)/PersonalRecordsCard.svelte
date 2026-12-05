@@ -24,12 +24,14 @@
 	let expanded = $state(false);
 	let mounted = $state(false);
 	let lastSyncedCount = 0;
+	let latestRefresh = 0;
 
 	let homeUnit = $derived($page.data.homeWeightUnit ?? 'KG');
 	let visibleRows = $derived(result ? (expanded ? result.rows : result.rows.slice(0, COLLAPSED_LIMIT)) : []);
 	let canToggle = $derived((result?.rows.length ?? 0) > COLLAPSED_LIMIT);
 
 	async function refreshFromServer(userId: string | undefined) {
+		const mine = ++latestRefresh;
 		const now = new Date();
 		const window = personalRecordsWindow(now);
 		try {
@@ -39,6 +41,7 @@
 				utcOffsetMinutes: now.getTimezoneOffset(),
 				days: personalRecordsDays(now)
 			});
+			if (mine !== latestRefresh) return; // a newer refresh started, ignore this older answer
 			result = fresh;
 			if (userId) savePersonalRecordsCache(localStorage, userId, fresh, homeUnit);
 		} catch {
