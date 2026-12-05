@@ -2,6 +2,22 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-05: personal records card on the dashboard
+
+### Added
+
+- A new **Personal records · past 7 days** card appears right under **This week** on the dashboard whenever you set a
+  new personal best or cross a lifetime milestone in the rolling past 7 days (and stays completely hidden when there are
+  none).
+- Tracks 8 record types across existing workout history with no database changes: **PR 1RM**, **PR Weight**, **PR Set
+  Volume**, **PR Session Volume**, **PR Session Reps** (including reps-only, machine-level, and assisted exercises),
+  **PR Distance** (single interval), **PR Duration** (single interval on time-only exercises), and **Workout / Total
+  Volume / Total Reps Milestones**.
+- Records set on the same exercise on the same day combine into a single row, while beating a record again later in the
+  same week adds a new row against your running best. Shows the 3 newest rows by default with a **Show all N records**
+  toggle, caches the last result on the phone for instant display with a quiet background refresh, and links exercise
+  rows to **Stats** and milestone rows to the workout that crossed the threshold.
+
 ## 2026-12-03: exercise forms keep Save in view and stay open until you close them
 
 ### Changed

@@ -4,6 +4,7 @@
 	import type { RouterOutputs } from '$lib/trpc/router';
 	import { onMount } from 'svelte';
 	import GetStartedComponent from './(components)/GetStartedComponent.svelte';
+	import PersonalRecordsCard from './(components)/PersonalRecordsCard.svelte';
 	import TodaysWorkoutCard from './(components)/TodaysWorkoutCard.svelte';
 	import WeekStrip from './(components)/WeekStrip.svelte';
 	import { SECTION_HEADING } from './sectionHeading';
@@ -21,9 +22,10 @@
 </script>
 
 <H2>Dashboard</H2>
-<!-- Get started first while it isn't done, then the week, then the block -->
+<!-- Get started first while it isn't done, then the week, personal records, and the block -->
 <GetStartedComponent {entityCounts} />
 <WeekStrip />
+<PersonalRecordsCard />
 
 <H3 class={SECTION_HEADING}>Active mesocycle block</H3>
 <TodaysWorkoutCard {...data} />
