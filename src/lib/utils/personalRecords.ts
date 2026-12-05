@@ -946,7 +946,7 @@ export function formatRecordDay(dayKey: string): string {
 	return SHORT_WEEKDAY_MONTH_DAY.format(dateFromDayKey(dayKey));
 }
 
-/** e.g. "Oct 12" */
-export function formatPrevDate(dayKey: string): string {
-	return SHORT_MONTH_DAY.format(dateFromDayKey(dayKey));
+/** e.g. "Oct 12": the day of the exact time `prevAt` (ISO), in the phone's own local time */
+export function formatPrevDate(prevAt: string): string {
+	return SHORT_MONTH_DAY.format(new Date(prevAt));
 }

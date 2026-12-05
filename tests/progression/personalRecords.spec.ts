@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
 	computePersonalRecords,
 	personalRecordsWindow,
+	formatPrevDate,
 	workoutMilestoneThresholdsCrossed,
 	volumeMilestoneThresholdsCrossed,
 	repsMilestoneThresholdsCrossed,
@@ -554,4 +555,10 @@ test('legacy row without exerciseId still groups with a renamed exercise when Ex
 	const res = computePersonalRecords([legacy, current], WINDOW);
 	expect(res.rows.length).toBe(1);
 	if (res.rows[0].kind === 'exercise') expect(res.rows[0].exerciseName).toBe('Overhead Press');
+});
+
+test('the prev best date is formatted from its exact time, in the phone local time', () => {
+	// 23:45 and 00:15 local are different days, whatever the offset; the label follows the instant
+	expect(formatPrevDate(new Date(2026, 9, 12, 23, 45).toISOString())).toBe('Oct 12');
+	expect(formatPrevDate(new Date(2026, 9, 13, 0, 15).toISOString())).toBe('Oct 13');
 });

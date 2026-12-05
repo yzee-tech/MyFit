@@ -17,6 +17,8 @@ What changed in MyFit, newest first.
   same week adds a new row against your running best. Shows the 3 newest rows by default with a **Show all N records**
   toggle, caches the last result on the phone for instant display with a quiet background refresh, and links exercise
   rows to **Stats** and milestone rows to the workout that crossed the threshold.
+- The date shown for a previous best is worked out on your phone from the exact time of that workout, so it
+  always matches your local day.
 
 ## 2026-12-03: exercise forms keep Save in view and stay open until you close them
 

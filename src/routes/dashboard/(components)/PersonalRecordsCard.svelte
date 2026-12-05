@@ -127,7 +127,7 @@
 											<div class="min-w-0 break-words text-muted-foreground">
 												<span class="font-medium text-foreground">{formatted.valueText}</span> · prev best
 												{formatted.prevText}
-												<span class="whitespace-nowrap">({formatPrevDate(item.prevDayKey)})</span>
+												<span class="whitespace-nowrap">({formatPrevDate(item.prevAt)})</span>
 											</div>
 											<span
 												class="shrink-0 whitespace-nowrap rounded-full bg-green-500/15 px-2 py-0.5 text-xs font-semibold text-green-700 dark:text-green-400"
