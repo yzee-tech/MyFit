@@ -255,7 +255,7 @@ function isAssistedWorkoutExercise(
 }
 
 function exerciseKeyOf(ex: PersonalRecordWorkoutExercise): string {
-	return ex.exerciseId ? `id:${ex.exerciseId}` : `name:${ex.name}`;
+	return ex.exerciseId ? `id:${ex.exerciseId}` : `name:${ex.exercise?.name ?? ex.name}`;
 }
 
 function workoutReps(workout: PersonalRecordWorkout): number {

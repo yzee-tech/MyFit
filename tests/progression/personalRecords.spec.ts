@@ -526,4 +526,32 @@ test('localStorage cache drops rows whose record date has aged out of the rollin
 	// A save from another version of the card is ignored
 	store.set('personalRecords:u2', JSON.stringify({ rows: initial.rows }));
 	expect(readPersonalRecordsCache(storage, 'u2', new Date(2026, 10, 29), new Date(2026, 11, 5, 12))).toBeNull();
+
+	// Switching homeWeightUnit drops cached volume milestones from the previous unit while keeping exercise PR rows
+	const priors = Array.from({ length: 9 }, (_, idx) =>
+		workout(`p${idx}`, new Date(2026, 9, 1 + idx, 10, 0), [{ name: 'Press', sets: [set(100 * KG_PER_LB, 10, 0)] }])
+	);
+	const tenth = workout('w10', new Date(2026, 11, 3, 10, 0), [{ name: 'Press', sets: [set(200 * KG_PER_LB, 10, 0)] }]);
+	const withVol = computePersonalRecords([...priors, tenth], WINDOW, { homeWeightUnit: 'LB' });
+	savePersonalRecordsCache(storage, 'u3', withVol, 'LB');
+	expect(
+		readPersonalRecordsCache(storage, 'u3', WINDOW.from, WINDOW.to, 'LB')?.rows.some(
+			(r) => r.kind === 'milestone' && r.milestoneType === 'volume'
+		)
+	).toBe(true);
+	const asKg = readPersonalRecordsCache(storage, 'u3', WINDOW.from, WINDOW.to, 'KG');
+	expect(asKg?.rows.some((r) => r.kind === 'milestone' && r.milestoneType === 'volume')).toBe(false);
+	expect(asKg?.rows.some((r) => r.kind === 'exercise' && r.exerciseName === 'Press')).toBe(true);
+});
+
+test('legacy row without exerciseId still groups with a renamed exercise when Exercise.name matches', () => {
+	const legacy = workout('w0', new Date(2026, 9, 5, 10, 0), [
+		{ exerciseId: null, name: 'Old Press', sets: [set(60, 5, 0)], exercise: { name: 'Overhead Press' } }
+	]);
+	const current = workout('w1', new Date(2026, 11, 2, 10, 0), [
+		{ exerciseId: null, name: 'Overhead Press', sets: [set(65, 5, 0)], exercise: { name: 'Overhead Press' } }
+	]);
+	const res = computePersonalRecords([legacy, current], WINDOW);
+	expect(res.rows.length).toBe(1);
+	if (res.rows[0].kind === 'exercise') expect(res.rows[0].exerciseName).toBe('Overhead Press');
 });

@@ -11,6 +11,7 @@
 		personalRecordsWindow,
 		type PersonalRecordsResult
 	} from '$lib/utils/personalRecords';
+	import { workoutOutbox } from '$lib/workoutOutbox.svelte';
 	import { onMount } from 'svelte';
 	import ChevronRight from 'virtual:icons/lucide/chevron-right';
 	import Trophy from 'virtual:icons/lucide/trophy';
@@ -21,22 +22,16 @@
 
 	let result = $state<PersonalRecordsResult | null>(null);
 	let expanded = $state(false);
+	let mounted = $state(false);
+	let lastSyncedCount = 0;
 
 	let homeUnit = $derived($page.data.homeWeightUnit ?? 'KG');
 	let visibleRows = $derived(result ? (expanded ? result.rows : result.rows.slice(0, COLLAPSED_LIMIT)) : []);
 	let canToggle = $derived((result?.rows.length ?? 0) > COLLAPSED_LIMIT);
 
-	onMount(async () => {
+	async function refreshFromServer(userId: string | undefined) {
 		const now = new Date();
 		const window = personalRecordsWindow(now);
-		const session = $page.data.session as { user?: { id?: string }; userId?: string } | null | undefined;
-		const userId = session?.user?.id ?? session?.userId;
-
-		if (userId) {
-			const cached = readPersonalRecordsCache(localStorage, userId, window.from, window.to);
-			if (cached) result = cached;
-		}
-
 		try {
 			const fresh = await trpcSolo().stats.personalRecords.query({
 				from: window.from,
@@ -45,10 +40,35 @@
 				days: personalRecordsDays(now)
 			});
 			result = fresh;
-			if (userId) savePersonalRecordsCache(localStorage, userId, fresh);
+			if (userId) savePersonalRecordsCache(localStorage, userId, fresh, homeUnit);
 		} catch {
 			// Keep any validated cached rows on screen when offline or unreachable
 		}
+	}
+
+	onMount(() => {
+		const now = new Date();
+		const window = personalRecordsWindow(now);
+		const session = $page.data.session as { user?: { id?: string }; userId?: string } | null | undefined;
+		const userId = session?.user?.id ?? session?.userId;
+		lastSyncedCount = workoutOutbox.sentCount;
+		mounted = true;
+
+		if (userId) {
+			const cached = readPersonalRecordsCache(localStorage, userId, window.from, window.to, homeUnit);
+			if (cached) result = cached;
+		}
+
+		void refreshFromServer(userId);
+	});
+
+	$effect(() => {
+		const count = workoutOutbox.sentCount;
+		if (!mounted || count === lastSyncedCount) return;
+		lastSyncedCount = count;
+		const session = $page.data.session as { user?: { id?: string }; userId?: string } | null | undefined;
+		const userId = session?.user?.id ?? session?.userId;
+		void refreshFromServer(userId);
 	});
 </script>
 
