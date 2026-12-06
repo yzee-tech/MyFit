@@ -1,5 +1,6 @@
 import { prisma } from '$lib/prisma';
 import { t } from '$lib/trpc/t';
+import { computePersonalRecords } from '$lib/utils/personalRecords';
 import { overviewStats, type StatsRanges } from '$lib/utils/stats';
 import { z } from 'zod';
 
@@ -43,6 +44,22 @@ export const weekInput = z.strictObject({ from: date, to: date }).superRefine((i
 	if (+input.to - +input.from > 8 * DAY_MS) ctx.addIssue({ code: 'custom', message: 'At most a week' });
 });
 
+const personalRecordsInput = z
+	.strictObject({
+		from: date,
+		to: date,
+		utcOffsetMinutes: z.number().int().min(-840).max(840).optional(),
+		// The phone's local days in the window, each with its own midnight (a clock change can fall inside the week)
+		days: z
+			.array(z.strictObject({ key: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), start: date }))
+			.max(8)
+			.optional()
+	})
+	.superRefine((input, ctx) => {
+		if (!(+input.from < +input.to)) ctx.addIssue({ code: 'custom', message: 'from must be before to' });
+		if (+input.to - +input.from > 8 * DAY_MS) ctx.addIssue({ code: 'custom', message: 'At most a week' });
+	});
+
 // A month at most (32 days allows for a clock change): the calendar asks for one month at a time
 export const monthInput = z.strictObject({ from: date, to: date }).superRefine((input, ctx) => {
 	if (!(+input.from < +input.to)) ctx.addIssue({ code: 'custom', message: 'from must be before to' });
@@ -63,6 +80,73 @@ export const stats = t.router({
 			select: { startedAt: true }
 		});
 		return workouts.map((workout) => workout.startedAt);
+	}),
+
+	/**
+	 * Personal records and lifetime milestones set inside the phone's rolling past-7-days window `[from, to)`.
+	 * If no workouts fall inside the window, returns empty without reading history.
+	 */
+	personalRecords: t.procedure.input(personalRecordsInput).query(async ({ ctx, input }) => {
+		const inWindowCount = await prisma.workout.count({
+			where: { userId: ctx.userId, startedAt: { gte: input.from, lt: input.to } }
+		});
+		if (inWindowCount === 0) return { rows: [], totalRecords: 0 };
+
+		const [workouts, userSettings, assistanceWeightSets] = await Promise.all([
+			prisma.workout.findMany({
+				where: { userId: ctx.userId, startedAt: { lt: input.to } },
+				orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
+				select: {
+					id: true,
+					startedAt: true,
+					userBodyweight: true,
+					workoutExercises: {
+						select: {
+							exerciseId: true,
+							name: true,
+							weightUnit: true,
+							bodyweightFraction: true,
+							weightSetId: true,
+							sets: {
+								select: {
+									reps: true,
+									load: true,
+									RIR: true,
+									skipped: true,
+									timeSeconds: true,
+									distanceMeters: true,
+									miniSets: { select: { reps: true, load: true, RIR: true } }
+								}
+							},
+							exercise: {
+								select: {
+									name: true,
+									repsOnly: true,
+									assisted: true,
+									distanceUnit: true
+								}
+							}
+						}
+					}
+				}
+			}),
+			prisma.userSettings.findUnique({ where: { userId: ctx.userId }, select: { homeWeightUnit: true } }),
+			prisma.weightSet.findMany({
+				where: { userId: ctx.userId, isAssistance: true },
+				select: { id: true }
+			})
+		]);
+
+		return computePersonalRecords(
+			workouts,
+			{ from: input.from, to: input.to },
+			{
+				homeWeightUnit: userSettings?.homeWeightUnit ?? 'KG',
+				assistanceWeightSetIds: new Set(assistanceWeightSets.map((ws) => ws.id)),
+				utcOffsetMinutes: input.utcOffsetMinutes,
+				days: input.days
+			}
+		);
 	}),
 
 	/**
