@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '../fixtures';
 import { PrismaClient } from '@prisma/client';
+import { createId } from '@paralleldrive/cuid2';
 import { sundayWeek } from '../../src/lib/utils/stats';
 import { createExercises, createMesocycle, quickAdd, saveWorkout } from './commonFunctions';
 import { holdFirstResponse } from '../support/holdFirstResponse';
@@ -621,5 +622,133 @@ test.describe('Dashboard personal records card', () => {
 		await page.getByTestId('personal-record-row').first().click();
 		await expect(page).toHaveURL(/\/stats\?exercise=Back(\+|%20)squat/);
 		await expect(page.getByRole('combobox')).toContainText('Back squat');
+	});
+
+	test('an older answer arriving late never replaces the newer one, on screen or in the saved copy', async ({
+		page,
+		userData
+	}) => {
+		const userId = userData.userId;
+		await createExercises(userId, ['Back squat']);
+		const squat = await prisma.exercise.findFirstOrThrow({ where: { userId, name: 'Back squat' } });
+		const midday = new Date();
+		midday.setHours(12, 0, 0, 0);
+		await page.clock.setFixedTime(midday);
+
+		const squatWorkout = (startedAt: Date, load: number) =>
+			prisma.workout.create({
+				data: {
+					userId,
+					userBodyweight: 80,
+					startedAt,
+					endedAt: new Date(startedAt.getTime() + 1800000),
+					workoutExercises: {
+						create: [
+							{
+								exerciseIndex: 0,
+								exerciseId: squat.id,
+								name: squat.name,
+								targetMuscleGroup: squat.targetMuscleGroup,
+								setType: 'Straight',
+								repRangeStart: 5,
+								repRangeEnd: 8,
+								sets: { create: [{ setIndex: 0, reps: 5, load, RIR: 1, skipped: false }] }
+							}
+						]
+					}
+				}
+			});
+		const daysAgo = (n: number) => {
+			const d = new Date(midday);
+			d.setDate(d.getDate() - n);
+			return d;
+		};
+		// In the database: 100 kg a month ago, then a 105 kg PR 2 days ago. The older answer is therefore
+		// 4 records (1RM, Weight, Set Volume, Session Volume) on 1 row
+		await squatWorkout(daysAgo(30), 100);
+		await squatWorkout(daysAgo(2), 105);
+
+		// The newer record waits in the phone's outbox (not in the database: otherwise both answers would be
+		// the same and the test couldn't tell old from new): 120 kg three hours before midday. Once it is
+		// sent, the newer answer is 8 records on 2 rows
+		const startedAt = new Date(midday.getTime() - 3 * 3600000).toISOString();
+		const clientId = createId();
+		const queued = {
+			clientId,
+			userId,
+			queuedAt: startedAt,
+			label: 'Morning workout',
+			state: 'waiting',
+			attempts: 0,
+			lastAttemptAt: null,
+			lastError: null,
+			request: {
+				clientId,
+				timeZone: 'UTC',
+				workoutData: {
+					startedAt,
+					endedAt: new Date(midday.getTime() - 2 * 3600000).toISOString(),
+					routineName: null,
+					userBodyweight: 80,
+					countsForProgression: true
+				},
+				workoutExercises: [
+					{
+						name: squat.name,
+						targetMuscleGroup: squat.targetMuscleGroup,
+						customMuscleGroup: null,
+						bodyweightFraction: null,
+						setType: 'Straight',
+						repRangeStart: 5,
+						repRangeEnd: 8,
+						weightUnit: 'KG',
+						exerciseIndex: 0
+					}
+				],
+				workoutExercisesSets: [[{ setIndex: 0, reps: 5, load: 120, RIR: 1, skipped: false }]],
+				workoutExercisesMiniSets: [[[]]]
+			}
+		};
+		await page.addInitScript((value) => {
+			// Once: a reload must not put it back
+			if (!sessionStorage.getItem('seededOutbox')) {
+				localStorage.setItem('workoutOutbox:v1', JSON.stringify([value]));
+				sessionStorage.setItem('seededOutbox', 'yes');
+			}
+		}, queued);
+
+		// The first records request reaches the server first (older answer) and is held. The queued workout's
+		// save waits until then, so the second refresh can only start after the first is in flight
+		const recordsUrl = /\/trpc\/stats\.personalRecords/;
+		const held = await holdFirstResponse(page, recordsUrl);
+		await page.route(/\/trpc\/workouts\.create/, async (route) => {
+			await held.seen;
+			await route.continue();
+		});
+
+		try {
+			await page.goto('/dashboard');
+			// The save finished, its refresh answered at once: the newer answer is on screen while the older is held
+			await expect(page.getByTestId('personal-records-count')).toHaveText('8');
+
+			const oldFinished = page.waitForEvent('requestfinished', (request) => recordsUrl.test(request.url()));
+			held.release();
+			await oldFinished;
+			// Let the page draw twice so the older answer has been handled
+			await page.evaluate(
+				() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+			);
+
+			// Still the newer answer (the older one would show 4 records and save 1 row). The key must match
+			// src/routes/dashboard/personalRecordsCache.ts
+			await expect(page.getByTestId('personal-records-count')).toHaveText('8');
+			const saved = await page.evaluate(
+				(key) => JSON.parse(localStorage.getItem(key) ?? 'null'),
+				`personalRecords:${userId}`
+			);
+			expect(saved.rows).toHaveLength(2);
+		} finally {
+			held.release();
+		}
 	});
 });
