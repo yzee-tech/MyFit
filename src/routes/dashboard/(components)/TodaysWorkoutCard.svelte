@@ -113,17 +113,17 @@
 				<Card.Title>No mesocycle running</Card.Title>
 				<Card.Description>
 					{routineCount > 0
-						? `${routineCount} ${routineCount === 1 ? 'routine' : 'routines'} in My routines`
+						? `${routineCount} ${routineCount === 1 ? 'routine' : 'routines'} available in "My routines"`
 						: 'No routines yet'}
 				</Card.Description>
 			</Card.Header>
-			<Card.Content class="h-20 text-sm leading-snug">
-				Pick one of My routines or do a blank workout: suggestions follow your past workouts. A mesocycle adds a weekly
-				effort plan and deloads.
+			<Card.Content class="min-h-20 text-sm leading-snug">
+				Choose a routine or start a blank workout. All target recommendations follow your past workouts. A mesocycle
+				adds a weekly effort plan and deloads.
 			</Card.Content>
-			<Card.Footer class="flex flex-col items-end gap-2">
-				<Button href="/workouts/manage/start">Start workout</Button>
+			<Card.Footer class="flex flex-row flex-wrap justify-end gap-2">
 				<Button href="/mesocycles" variant="secondary">Go to mesocycles</Button>
+				<Button href="/workouts/manage/start">Start workout</Button>
 			</Card.Footer>
 		{/if}
 	{/await}
