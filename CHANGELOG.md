@@ -2,6 +2,16 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-06: dashboard card with no mesocycle running
+
+### Changed
+
+- On the dashboard card shown when no mesocycle is running, **Go to mesocycles** and **Start workout** now sit side by
+  side in one row, which makes the card shorter. On a very narrow phone they stack again instead of cutting the labels.
+- The card's text is clearer: it now reads "N routines available in "My routines"", and "Choose a routine or start a
+  blank workout. All target recommendations follow your past workouts. A mesocycle adds a weekly effort plan and
+  deloads."
+
 ## 2026-12-05: personal records card on the dashboard
 
 ### Added
