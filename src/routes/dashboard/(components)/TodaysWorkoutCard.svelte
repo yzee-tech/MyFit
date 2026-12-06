@@ -117,7 +117,7 @@
 						: 'No routines yet'}
 				</Card.Description>
 			</Card.Header>
-			<Card.Content class="h-20 text-sm leading-snug">
+			<Card.Content class="min-h-20 text-sm leading-snug">
 				Choose a routine or start a blank workout. All target recommendations follow your past workouts. A mesocycle
 				adds a weekly effort plan and deloads.
 			</Card.Content>
