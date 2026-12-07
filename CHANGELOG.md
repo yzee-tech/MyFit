@@ -2,6 +2,17 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-07: faster personal records query for long workout histories
+
+### Changed
+
+- On the dashboard, **Personal records · past 7 days** now loads older exercise history only for the exercises you
+  trained in the past 7 days and sums earlier lifetime workout, volume, and rep totals in the database instead of
+  transferring every past workout row, reducing load time and data transfer on long workout histories for people who
+  rotate across many exercises.
+- Cumulative lifetime volume is now rounded to 2 decimal places in your home weight unit before checking volume
+  milestones, so pound totals converted from kilograms never land a tiny fraction below an exact threshold.
+
 ## 2026-12-07: database indexes on workouts and sets
 
 ### Changed

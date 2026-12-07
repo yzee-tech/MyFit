@@ -29,7 +29,8 @@ type VolumeSet = { reps: number; load: number; RIR: number; miniSets?: { reps: n
 
 /**
  * Work done in a set, in kg: reps × (load + the bodyweight share), mini-sets the same way. Reps in
- * reserve weren't done, so they don't count; help (a negative load) never makes it below 0
+ * reserve weren't done, so they don't count; help (a negative load) never makes it below 0.
+ * Keep in sync with `fetchPriorLifetimeTotals` in `$lib/server/personalRecordsSql.ts`.
  */
 export function getSetVolume(set: VolumeSet, userBodyweight: number, bodyweightFraction: number | null) {
 	const bodyweight = (bodyweightFraction ?? 0) * userBodyweight;
@@ -48,7 +49,10 @@ function getSetCapacity(set: VolumeSet, userBodyweight: number, bodyweightFracti
 	return capacity(set) + arraySum((set.miniSets ?? []).map(capacity));
 }
 
-/** Volume in kg of the sets done (not skipped); a machine's levels aren't weights, so they count 0 */
+/**
+ * Volume in kg of the sets done (not skipped); a machine's levels aren't weights, so they count 0.
+ * Keep in sync with `fetchPriorLifetimeTotals` in `$lib/server/personalRecordsSql.ts`.
+ */
 export function getExerciseVolume(
 	// Plain fields, not the router's types: the workouts list (a router procedure) uses this too
 	workoutExercise: {
