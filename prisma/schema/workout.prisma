@@ -23,6 +23,8 @@ model Workout {
   countsForProgression Boolean             @default(true)
   /// The routine it was done from, by its name at the time (history only); none for a blank workout
   routineName          String?
+
+  @@index([userId, startedAt])
 }
 
 model WorkoutExercise {
@@ -59,6 +61,7 @@ model WorkoutExercise {
   exercise              Exercise?            @relation(fields: [exerciseId], references: [id], onDelete: NoAction)
   exerciseId            String?
 
+  @@index([workoutId])
   @@index([exerciseId])
 }
 
@@ -76,6 +79,8 @@ model WorkoutExerciseSet {
   /// Metres, for DistanceTime sets; converted for display like loads in kg
   distanceMeters    Float?
   miniSets          WorkoutExerciseMiniSet[]
+
+  @@index([workoutExerciseId])
 }
 
 model WorkoutExerciseMiniSet {
@@ -86,4 +91,6 @@ model WorkoutExerciseMiniSet {
   RIR                  Int
   parentSet            WorkoutExerciseSet @relation(fields: [workoutExerciseSetId], references: [id], onDelete: Cascade)
   workoutExerciseSetId String
+
+  @@index([workoutExerciseSetId])
 }

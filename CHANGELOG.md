@@ -2,6 +2,14 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-07: database indexes on workouts and sets
+
+### Changed
+
+- Added database indexes linking each person's workouts, exercises, sets, and mini-sets so loading a small workout
+  history or deleting workouts no longer scans everyone else's rows (with a small ~8% gain when reading a very long
+  full history).
+
 ## 2026-12-06: dashboard card with no mesocycle running
 
 ### Changed
