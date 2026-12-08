@@ -254,10 +254,47 @@ function isAssistedWorkoutExercise(
 	return ex.sets.some((set) => !set.skipped && set.load < 0);
 }
 
-function exerciseKeyOf(ex: PersonalRecordWorkoutExercise): string {
+/** Grouping key for an exercise row: `id:<exerciseId>` when linked, else `name:<exercise?.name ?? name>` */
+export function exerciseKeyOf(
+	ex: Pick<PersonalRecordWorkoutExercise, 'exerciseId' | 'name'> & {
+		exercise?: { name: string } | null;
+	}
+): string {
 	return ex.exerciseId ? `id:${ex.exerciseId}` : `name:${ex.exercise?.name ?? ex.name}`;
 }
 
+export type PersonalRecordExerciseScope = {
+	linkedIds: string[];
+	unlinkedNames: string[];
+};
+
+/**
+ * Builds the exact exercise scope for loading prior history from a set of window workouts, using
+ * `exerciseKeyOf` directly so linked (`id:...`) and unlinked (`name:...`) rows never drift from the reducer.
+ */
+export function collectPersonalRecordExerciseScope(
+	workouts: readonly {
+		workoutExercises: readonly (Pick<PersonalRecordWorkoutExercise, 'exerciseId' | 'name'> & {
+			exercise?: { name: string } | null;
+		})[];
+	}[]
+): PersonalRecordExerciseScope {
+	const linked = new Set<string>();
+	const unlinked = new Set<string>();
+	for (const workout of workouts) {
+		for (const ex of workout.workoutExercises) {
+			const key = exerciseKeyOf(ex);
+			if (key.startsWith('id:')) linked.add(key.slice(3));
+			else if (key.startsWith('name:')) unlinked.add(key.slice(5));
+		}
+	}
+	return { linkedIds: [...linked], unlinkedNames: [...unlinked] };
+}
+
+/**
+ * Total non-skipped reps (including mini-sets) in a workout.
+ * Keep in sync with `fetchPriorLifetimeTotals` in `$lib/server/personalRecordsSql.ts`.
+ */
 function workoutReps(workout: PersonalRecordWorkout): number {
 	let reps = 0;
 	for (const ex of workout.workoutExercises) {
@@ -269,6 +306,10 @@ function workoutReps(workout: PersonalRecordWorkout): number {
 	return reps;
 }
 
+/**
+ * Total non-skipped volume in kg in a workout.
+ * Keep in sync with `fetchPriorLifetimeTotals` in `$lib/server/personalRecordsSql.ts`.
+ */
 function workoutVolumeKg(workout: PersonalRecordWorkout): number {
 	let volume = 0;
 	for (const ex of workout.workoutExercises) {
@@ -332,6 +373,13 @@ function dayKeyFromStarts(days: readonly PersonalRecordsDay[], fallbackOffsetMin
 	};
 }
 
+/** Pre-window (`startedAt < window.from`) lifetime totals computed across all of a user's workouts */
+export type PriorLifetimeTotals = {
+	workouts: number;
+	volumeKg: number;
+	reps: number;
+};
+
 export type ComputePersonalRecordsOptions = {
 	homeWeightUnit?: WeightUnit;
 	assistanceWeightSetIds?: ReadonlySet<string>;
@@ -341,6 +389,12 @@ export type ComputePersonalRecordsOptions = {
 	days?: readonly PersonalRecordsDay[];
 	/** Optional day-key function; defaults to offsetDateKey (when utcOffsetMinutes given) or localDateKey */
 	dayKeyOf?: (date: Date) => string;
+	/**
+	 * Optional pre-window (`startedAt < window.from`) lifetime totals across all workouts. When supplied,
+	 * pre-window entries in `workouts` may be scoped to only this week's exercises: they still establish
+	 * per-exercise `bestsByExercise`, while lifetime counters start from `priorTotals`.
+	 */
+	priorTotals?: PriorLifetimeTotals;
 };
 
 export function headlineForItems(items: readonly PersonalRecordItem[]): string {
@@ -392,9 +446,12 @@ export function computePersonalRecords(
 		}
 	}
 
-	let totalWorkouts = 0;
-	let totalVolumeInUnit = 0;
-	let totalReps = 0;
+	let totalWorkouts = options.priorTotals?.workouts ?? 0;
+	let totalVolumeKg = options.priorTotals?.volumeKg ?? 0;
+	let totalReps = options.priorTotals?.reps ?? 0;
+
+	// Single conversion & rounding point for volume milestones so summing kg in SQL vs JS never drifts at a threshold
+	const volumeInHomeUnit = (kg: number) => roundWeight(fromKg(kg, homeUnit));
 
 	// Highest milestone crossed inside the window per counter
 	const milestonesCrossed = new Map<
@@ -528,9 +585,11 @@ export function computePersonalRecords(
 	for (const entry of sorted) {
 		if (entry.startedAt.getTime() < fromMs) {
 			applyWorkoutToBests(entry.workout, entry.startedAt);
-			totalWorkouts += 1;
-			totalVolumeInUnit += fromKg(workoutVolumeKg(entry.workout), homeUnit);
-			totalReps += workoutReps(entry.workout);
+			if (!options.priorTotals) {
+				totalWorkouts += 1;
+				totalVolumeKg += workoutVolumeKg(entry.workout);
+				totalReps += workoutReps(entry.workout);
+			}
 		} else {
 			inWindow.push({ ...entry, dayKey: dayKeyOf(entry.startedAt) });
 		}
@@ -562,11 +621,12 @@ export function computePersonalRecords(
 
 			// Lifetime milestones per workout
 			const prevWorkouts = totalWorkouts;
-			const prevVol = totalVolumeInUnit;
+			const prevVol = volumeInHomeUnit(totalVolumeKg);
 			const prevReps = totalReps;
 
 			totalWorkouts += 1;
-			totalVolumeInUnit += fromKg(workoutVolumeKg(workout), homeUnit);
+			totalVolumeKg += workoutVolumeKg(workout);
+			const nextVol = volumeInHomeUnit(totalVolumeKg);
 			totalReps += workoutReps(workout);
 
 			const wCross = workoutMilestoneThresholdsCrossed(prevWorkouts, totalWorkouts);
@@ -576,7 +636,7 @@ export function computePersonalRecords(
 					milestonesCrossed.set('workouts', { threshold: wCross, workoutId: workout.id, dayKey, achievedAt: at });
 				}
 			}
-			const vCross = volumeMilestoneThresholdsCrossed(prevVol, totalVolumeInUnit);
+			const vCross = volumeMilestoneThresholdsCrossed(prevVol, nextVol);
 			if (vCross !== null) {
 				const existing = milestonesCrossed.get('volume');
 				if (!existing || vCross > existing.threshold) {

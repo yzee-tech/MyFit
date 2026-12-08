@@ -1,4 +1,10 @@
 import { prisma } from '$lib/prisma';
+import {
+	fetchPriorLifetimeTotals,
+	fetchScopedPriorExerciseWorkouts,
+	fetchWindowExerciseScope,
+	personalRecordExerciseSelect
+} from '$lib/server/personalRecordsSql';
 import { t } from '$lib/trpc/t';
 import { computePersonalRecords } from '$lib/utils/personalRecords';
 import { overviewStats, type StatsRanges } from '$lib/utils/stats';
@@ -84,52 +90,27 @@ export const stats = t.router({
 
 	/**
 	 * Personal records and lifetime milestones set inside the phone's rolling past-7-days window `[from, to)`.
-	 * If no workouts fall inside the window, returns empty without reading history.
+	 * Checks the window in one lightweight query; if empty, returns immediately without reading history. Otherwise
+	 * runs the full window read, scoped prior exercise history read (`startedAt < from`), SQL prior lifetime totals,
+	 * user settings, and assistance weight sets concurrently in one `Promise.all`.
 	 */
 	personalRecords: t.procedure.input(personalRecordsInput).query(async ({ ctx, input }) => {
-		const inWindowCount = await prisma.workout.count({
-			where: { userId: ctx.userId, startedAt: { gte: input.from, lt: input.to } }
-		});
-		if (inWindowCount === 0) return { rows: [], totalRecords: 0 };
+		const scope = await fetchWindowExerciseScope(ctx.userId, input.from, input.to);
+		if (scope === null) return { rows: [], totalRecords: 0 };
 
-		const [workouts, userSettings, assistanceWeightSets] = await Promise.all([
+		const [windowWorkouts, priorExerciseWorkouts, priorTotals, userSettings, assistanceWeightSets] = await Promise.all([
 			prisma.workout.findMany({
-				where: { userId: ctx.userId, startedAt: { lt: input.to } },
+				where: { userId: ctx.userId, startedAt: { gte: input.from, lt: input.to } },
 				orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
 				select: {
 					id: true,
 					startedAt: true,
 					userBodyweight: true,
-					workoutExercises: {
-						select: {
-							exerciseId: true,
-							name: true,
-							weightUnit: true,
-							bodyweightFraction: true,
-							weightSetId: true,
-							sets: {
-								select: {
-									reps: true,
-									load: true,
-									RIR: true,
-									skipped: true,
-									timeSeconds: true,
-									distanceMeters: true,
-									miniSets: { select: { reps: true, load: true, RIR: true } }
-								}
-							},
-							exercise: {
-								select: {
-									name: true,
-									repsOnly: true,
-									assisted: true,
-									distanceUnit: true
-								}
-							}
-						}
-					}
+					workoutExercises: { select: personalRecordExerciseSelect }
 				}
 			}),
+			fetchScopedPriorExerciseWorkouts(ctx.userId, input.from, scope),
+			fetchPriorLifetimeTotals(ctx.userId, input.from),
 			prisma.userSettings.findUnique({ where: { userId: ctx.userId }, select: { homeWeightUnit: true } }),
 			prisma.weightSet.findMany({
 				where: { userId: ctx.userId, isAssistance: true },
@@ -138,13 +119,14 @@ export const stats = t.router({
 		]);
 
 		return computePersonalRecords(
-			workouts,
+			[...priorExerciseWorkouts, ...windowWorkouts],
 			{ from: input.from, to: input.to },
 			{
 				homeWeightUnit: userSettings?.homeWeightUnit ?? 'KG',
 				assistanceWeightSetIds: new Set(assistanceWeightSets.map((ws) => ws.id)),
 				utcOffsetMinutes: input.utcOffsetMinutes,
-				days: input.days
+				days: input.days,
+				priorTotals
 			}
 		);
 	}),
