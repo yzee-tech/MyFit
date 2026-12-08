@@ -740,7 +740,37 @@ test('scoping & SQL totals match full-history oracle across renames, merges, leg
 	expect(actualLb).toEqual(expectedLb);
 });
 
-test('threshold boundary parity: totals landing just below, dead on, and just above 10,000 (KG & LB) and 1,000 reps match oracle', async () => {
+/**
+ * Uneven pound partitions that add up to exactly 10,000 lb, found by running many random partitions through the
+ * real route with the 2-decimal rounding in `computePersonalRecords` temporarily removed. In each one the two
+ * ways of adding (the database sums every earlier set in one flat pass, the full-history reference sums each
+ * workout first) land on opposite sides of 10,000 lb by about two trillionths of a pound: the first has the
+ * new path miss the milestone, the second has the reference miss it. Even partitions (all workouts the same
+ * size) never show this, which is why the 9,000 + 1,000 case above passes with or without the rounding.
+ * Each inner array is one earlier workout's sets in lb; `remainder` is the workout inside the window.
+ * If the rounding is removed and this test still passes (a different database plan can add in another
+ * order), search for new partitions the same way.
+ */
+const UNEVEN_LB_PARTITIONS = [
+	{
+		prior: [
+			[1013, 1142],
+			[364, 734],
+			[1186, 1123, 471]
+		],
+		remainder: 3967
+	},
+	{
+		prior: [
+			[539, 1168, 914],
+			[366, 750],
+			[984, 556]
+		],
+		remainder: 4723
+	}
+];
+
+test('threshold boundary parity: totals landing just below, dead on, and just above 10,000 (KG & LB) and 1,000 reps match oracle, and uneven lb partitions summing to exactly 10,000 lb fire the same in both', async () => {
 	for (const unit of ['KG', 'LB'] as const) {
 		const factor = unit === 'LB' ? KG_PER_LB : 1;
 		for (const delta of [-1, 0, 1]) {
@@ -869,6 +899,87 @@ test('threshold boundary parity: totals landing just below, dead on, and just ab
 			expect(hasVol, `vol milestone unit=${unit} delta=${delta}`).toBe(delta >= 0);
 			expect(hasReps, `reps milestone unit=${unit} delta=${delta}`).toBe(delta >= 0);
 		}
+	}
+	// Uneven lb partitions: exactly 10,000 lb in total, split so the two ways of adding disagree without rounding
+	for (const [n, { prior, remainder }] of UNEVEN_LB_PARTITIONS.entries()) {
+		expect(
+			prior.flat().reduce((sum, v) => sum + v, remainder),
+			`partition ${n} must total 10,000 lb`
+		).toBe(10000);
+		const { userId, caller } = await makeUser('LB');
+		const { now, window, days, daysBeforeWindow, dayInWindow } = makeAnchorWindow();
+		const queryInput = { from: window.from, to: window.to, utcOffsetMinutes: now.getTimezoneOffset(), days };
+		const [priorEx, winEx] = await Promise.all([
+			prisma.exercise.create({ data: { userId, name: 'Prior row', targetMuscleGroup: 'Traps' } }),
+			prisma.exercise.create({ data: { userId, name: 'Window press', targetMuscleGroup: 'Chest' } })
+		]);
+		// One set is 10 reps at (volume / 10) lb, stored in kg like every other weight
+		const setOf = (setIndex: number, lb: number) => ({
+			setIndex,
+			reps: 10,
+			load: (lb / 10) * KG_PER_LB,
+			RIR: 0,
+			skipped: false
+		});
+		for (const [w, setsLb] of prior.entries()) {
+			const at = daysBeforeWindow(20 - w);
+			await prisma.workout.create({
+				data: {
+					userId,
+					userBodyweight: 80,
+					startedAt: at,
+					endedAt: new Date(at.getTime() + 1200000),
+					workoutExercises: {
+						create: [
+							{
+								exerciseIndex: 0,
+								exerciseId: priorEx.id,
+								name: priorEx.name,
+								targetMuscleGroup: 'Traps',
+								weightUnit: 'LB',
+								setType: 'Straight',
+								repRangeStart: 10,
+								repRangeEnd: 10,
+								sets: { create: setsLb.map((lb, i) => setOf(i, lb)) }
+							}
+						]
+					}
+				}
+			});
+		}
+		const winAt = dayInWindow(2);
+		await prisma.workout.create({
+			data: {
+				userId,
+				userBodyweight: 80,
+				startedAt: winAt,
+				endedAt: new Date(winAt.getTime() + 1200000),
+				workoutExercises: {
+					create: [
+						{
+							exerciseIndex: 0,
+							exerciseId: winEx.id,
+							name: winEx.name,
+							targetMuscleGroup: 'Chest',
+							weightUnit: 'LB',
+							setType: 'Straight',
+							repRangeStart: 10,
+							repRangeEnd: 10,
+							sets: { create: [setOf(0, remainder)] }
+						}
+					]
+				}
+			}
+		});
+
+		const actual = await caller.stats.personalRecords(queryInput);
+		const expected = await fullHistoryOracle(userId, queryInput);
+		expect(actual, `uneven lb partition ${n}`).toEqual(expected);
+		const fires = (result: typeof actual) =>
+			result.rows.some((r) => r.kind === 'milestone' && r.milestoneType === 'volume');
+		// Exactly 10,000 lb is reached, so the milestone fires in the new path and in the reference
+		expect(fires(actual), `new path fires 10,000 lb, partition ${n}`).toBe(true);
+		expect(fires(expected), `reference fires 10,000 lb, partition ${n}`).toBe(true);
 	}
 });
 
