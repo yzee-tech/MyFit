@@ -2,6 +2,14 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-09: the activity graph opens on your latest weeks
+
+### Changed
+
+- The activity graph on your Profile now opens on your latest weeks on a phone, instead of on the oldest ones. Scroll or
+  swipe, or tap **Earlier weeks** and **Later weeks**, to see the rest of the last year. The page itself no longer
+  needs to scroll sideways.
+
 ## 2026-12-07: faster personal records query for long workout histories
 
 ### Changed

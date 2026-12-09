@@ -86,3 +86,43 @@ test('the activity graph cells are single buttons, and the Sets count leaves out
 	const sets = page.locator('div.grid-cols-3 > div').filter({ hasText: 'Sets' });
 	await expect(sets).toHaveText(/^\s*Sets\s*2\s*$/);
 });
+
+const graph = (page: import('@playwright/test').Page) =>
+	page.getByRole('region', { name: 'Workout graph, scrolls sideways' });
+
+test('the activity graph opens on the newest weeks on a phone, and only the graph scrolls sideways', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/profile');
+
+	await expect(graph(page)).toBeVisible();
+	await expect(cell(page, DATES.today.cellLabel)).toBeInViewport();
+	// Scrolled to the newest end, with older weeks behind it
+	await expect
+		.poll(() => graph(page).evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft))
+		.toBeLessThanOrEqual(1);
+	expect(await graph(page).evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('the Earlier weeks and Later weeks buttons move the activity graph', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	// No smooth scrolling, so the position can be read once it has moved
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/profile');
+
+	const earlier = page.getByRole('button', { name: 'Earlier weeks' });
+	const later = page.getByRole('button', { name: 'Later weeks' });
+	const scrollLeft = () => graph(page).evaluate((el) => el.scrollLeft);
+	// At the newest end there is nothing later
+	await expect(later).toBeDisabled();
+	const newest = await scrollLeft();
+
+	await earlier.click();
+	await expect.poll(scrollLeft).toBeLessThan(newest - 100);
+	await expect(later).toBeEnabled();
+	await later.click();
+	await expect.poll(scrollLeft).toBeGreaterThan(newest - 2);
+	await expect(later).toBeDisabled();
+});

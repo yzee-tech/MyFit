@@ -1,5 +1,10 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import ChevronLeft from 'virtual:icons/lucide/chevron-left';
+	import ChevronRight from 'virtual:icons/lucide/chevron-right';
+	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
+	import { activityGraphWeeks } from '$lib/utils/activityGraphWindow';
 	import { localDayKey } from '$lib/utils/calendarDays';
 
 	interface WorkoutData {
@@ -8,9 +13,12 @@
 
 	let { workouts = [] }: { workouts: WorkoutData[] } = $props();
 
+	// A week column is 12 px wide with a 2 px gap
+	const COLUMN_WIDTH = 14;
+
 	// Days are local days everywhere here (a workout late in the evening is that evening's, whatever UTC says)
 	const now = new Date();
-	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+	const today = { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
 
 	// Create a map of local days to workout counts
 	const workoutsByDate = new Map<string, number>();
@@ -21,30 +29,14 @@
 		workoutsByDate.set(dateKey, (workoutsByDate.get(dateKey) ?? 0) + 1);
 	});
 
-	// Generate grid data (53 weeks × 7 days)
-	const weeks: { date: Date; count: number }[][] = [];
-	let currentWeek: { date: Date; count: number }[] = [];
-
-	// Start from 52 weeks ago, on the Sunday of that week
-	const startDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 364);
-	startDate.setDate(startDate.getDate() - startDate.getDay());
-
-	for (let i = 0; i < 371; i++) {
-		// Local midnight of each day (adding days to the date, not hours, so a clock change doesn't skip one)
-		const date = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
-
-		currentWeek.push({ date, count: workoutsByDate.get(localDayKey(date)) ?? 0 });
-
-		if (currentWeek.length === 7) {
-			weeks.push(currentWeek);
-			currentWeek = [];
-		}
-	}
-
-	// If there are remaining days, add them
-	if (currentWeek.length > 0) {
-		weeks.push(currentWeek);
-	}
+	// Grid data: 53 weeks × 7 days, today in the last column (the days are worked out as numbers in
+	// activityGraphWindow.ts, and only become a local Date here, for the cell's key and label)
+	const weeks = activityGraphWeeks(today).map((week) =>
+		week.map(({ year, month, day }) => {
+			const date = new Date(year, month - 1, day);
+			return { date, count: workoutsByDate.get(localDayKey(date)) ?? 0 };
+		})
+	);
 
 	function getColor(count: number): string {
 		if (count === 0) return 'bg-muted/30';
@@ -74,53 +66,124 @@
 			currentMonth = month;
 		}
 	});
+
+	// The graph opens on the newest weeks (on a phone only about 20 weeks fit), and the older ones are a swipe,
+	// a scroll or a tap on a button away. It stays hidden until it has been moved there, so the old end never flashes
+	let scroller: HTMLDivElement | undefined = $state();
+	let ready = $state(false);
+	let atStart = $state(true);
+	let atEnd = $state(true);
+
+	function updateEnds() {
+		if (!scroller) return;
+		atStart = scroller.scrollLeft <= 1;
+		atEnd = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 1;
+	}
+
+	onMount(() => {
+		if (scroller) scroller.scrollLeft = scroller.scrollWidth;
+		updateEnds();
+		ready = true;
+	});
+
+	/** About one screen of weeks, with a few weeks of overlap so the eye keeps its place */
+	function scrollWeeks(direction: -1 | 1) {
+		if (!scroller) return;
+		const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const step = Math.max(COLUMN_WIDTH, scroller.clientWidth - 3 * COLUMN_WIDTH);
+		scroller.scrollBy({ left: direction * step, behavior: reduceMotion ? 'auto' : 'smooth' });
+	}
 </script>
 
 <div class="space-y-2">
 	<div class="py-2 text-sm font-semibold">Workout graph</div>
-	<div class="overflow-x-auto pb-2">
-		<div class="inline-block min-w-full">
-			<!-- Month labels -->
-			<div class="relative mb-1 h-4" style="margin-left: 20px;">
-				{#each monthLabels as { month, weekIndex }}
-					<span class="absolute text-xs text-muted-foreground" style="left: {weekIndex * 14}px;">
-						{month}
-					</span>
-				{/each}
-			</div>
-
-			<!-- Graph grid -->
-			<div class="grid gap-[2px]" style="grid-template-columns: auto 1fr;">
-				<!-- Day labels column -->
-				<div class="grid grid-rows-7 items-center gap-[2px] pr-1 text-[10px] text-muted-foreground">
-					<div class="h-3">Sun</div>
-					<div class="h-3">Mon</div>
-					<div class="h-3">Tue</div>
-					<div class="h-3">Wed</div>
-					<div class="h-3">Thu</div>
-					<div class="h-3">Fri</div>
-					<div class="h-3">Sat</div>
-				</div>
-
-				<!-- Weeks grid -->
-				<div class="flex gap-[2px]">
-					{#each weeks as week}
-						<div class="grid grid-rows-7 gap-[2px]">
-							{#each week as day}
-								<Popover.Root>
-									<Popover.Trigger
-										class="h-3 w-3 rounded-sm transition-all hover:ring-2 hover:ring-offset-1 {getColor(day.count)}"
-										aria-label={day.date.toLocaleDateString()}
-									/>
-									<Popover.Content class="w-auto p-2 text-sm">
-										<p>{getPopoverText(day.count, day.date)}</p>
-									</Popover.Content>
-								</Popover.Root>
-							{/each}
-						</div>
-					{/each}
-				</div>
+	<div class="flex gap-1">
+		<!-- Day labels: a set width, outside the scrolling part so they stay in view -->
+		<div class="w-7 shrink-0 text-[10px] text-muted-foreground">
+			<!-- The height of the month labels' row -->
+			<div class="mb-1 h-4"></div>
+			<div class="grid grid-rows-7 items-center gap-[2px]">
+				<div class="h-3">Sun</div>
+				<div class="h-3">Mon</div>
+				<div class="h-3">Tue</div>
+				<div class="h-3">Wed</div>
+				<div class="h-3">Thu</div>
+				<div class="h-3">Fri</div>
+				<div class="h-3">Sat</div>
 			</div>
 		</div>
+
+		<div class="relative min-w-0 flex-1">
+			<!-- A scrolling area has to be reachable with the keyboard, so it takes focus -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div
+				bind:this={scroller}
+				class="overflow-x-auto overscroll-x-contain pb-2"
+				class:invisible={!ready}
+				role="region"
+				aria-label="Workout graph, scrolls sideways"
+				tabindex="0"
+				onscroll={updateEnds}
+			>
+				<div class="w-max">
+					<!-- Month labels -->
+					<div class="relative mb-1 h-4">
+						{#each monthLabels as { month, weekIndex }}
+							<span class="absolute text-xs text-muted-foreground" style="left: {weekIndex * COLUMN_WIDTH}px;">
+								{month}
+							</span>
+						{/each}
+					</div>
+
+					<!-- Weeks grid -->
+					<div class="flex gap-[2px]">
+						{#each weeks as week}
+							<div class="grid grid-rows-7 gap-[2px]">
+								{#each week as day}
+									<Popover.Root>
+										<Popover.Trigger
+											class="h-3 w-3 rounded-sm transition-all hover:ring-2 hover:ring-offset-1 {getColor(day.count)}"
+											aria-label={day.date.toLocaleDateString()}
+										/>
+										<Popover.Content class="w-auto p-2 text-sm">
+											<p>{getPopoverText(day.count, day.date)}</p>
+										</Popover.Content>
+									</Popover.Root>
+								{/each}
+							</div>
+						{/each}
+					</div>
+				</div>
+			</div>
+
+			<!-- Fades at the edges that say there is more; they never take a tap from a cell -->
+			{#if !atStart}
+				<div
+					class="pointer-events-none absolute left-0 top-5 flex h-24 w-6 items-center bg-gradient-to-r from-background to-transparent"
+					aria-hidden="true"
+				>
+					<ChevronLeft class="h-4 w-4 text-muted-foreground" />
+				</div>
+			{/if}
+			{#if !atEnd}
+				<div
+					class="pointer-events-none absolute right-0 top-5 flex h-24 w-6 items-center justify-end bg-gradient-to-l from-background to-transparent"
+					aria-hidden="true"
+				>
+					<ChevronRight class="h-4 w-4 text-muted-foreground" />
+				</div>
+			{/if}
+		</div>
+	</div>
+
+	<div class="flex justify-between gap-2">
+		<Button variant="outline" size="sm" disabled={atStart} onclick={() => scrollWeeks(-1)}>
+			<ChevronLeft class="mr-1 h-4 w-4" aria-hidden="true" />
+			Earlier weeks
+		</Button>
+		<Button variant="outline" size="sm" disabled={atEnd} onclick={() => scrollWeeks(1)}>
+			Later weeks
+			<ChevronRight class="ml-1 h-4 w-4" aria-hidden="true" />
+		</Button>
 	</div>
 </div>
