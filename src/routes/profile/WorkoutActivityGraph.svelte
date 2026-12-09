@@ -39,7 +39,8 @@
 	);
 
 	function getColor(count: number): string {
-		if (count === 0) return 'bg-muted/30';
+		// Strong enough to see on the card in both themes (muted at 30% was close to invisible in dark mode)
+		if (count === 0) return 'bg-muted-foreground/20';
 		if (count === 1) return 'bg-green-500/30 dark:bg-green-400/30';
 		if (count === 2) return 'bg-green-500/60 dark:bg-green-400/60';
 		return 'bg-green-500 dark:bg-green-400';
