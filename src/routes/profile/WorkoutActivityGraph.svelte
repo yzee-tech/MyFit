@@ -81,15 +81,34 @@
 		atEnd = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 2;
 	}
 
+	// True while the graph is on the newest end, so that a change of width keeps it there
+	let onNewestEnd = true;
+
+	function onScroll() {
+		updateEnds();
+		onNewestEnd = atEnd;
+	}
+
 	onMount(() => {
 		if (scroller) scroller.scrollLeft = scroller.scrollWidth;
 		updateEnds();
 		ready = true;
+
+		// Turning the phone, or resizing the window, changes how many weeks fit without any scroll event: the
+		// buttons and fades would show the old state, and a graph on the newest end would be left with the
+		// newest weeks cut off. Widening is also covered: the browser moves the graph back by itself
+		const observer = new ResizeObserver(() => {
+			if (scroller && onNewestEnd) scroller.scrollLeft = scroller.scrollWidth;
+			updateEnds();
+		});
+		if (scroller) observer.observe(scroller);
+		return () => observer.disconnect();
 	});
 
 	/** About one screen of weeks, with a few weeks of overlap so the eye keeps its place */
 	function scrollWeeks(direction: -1 | 1) {
-		if (!scroller) return;
+		// aria-disabled buttons stay focusable (a disabled one that has focus loses it), so a press must do nothing here
+		if (!scroller || (direction < 0 && atStart) || (direction > 0 && atEnd)) return;
 		const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const step = Math.max(COLUMN_WIDTH, scroller.clientWidth - 3 * COLUMN_WIDTH);
 		scroller.scrollBy({ left: direction * step, behavior: reduceMotion ? 'auto' : 'smooth' });
@@ -124,7 +143,7 @@
 				role="region"
 				aria-label="Workout graph, scrolls sideways"
 				tabindex="0"
-				onscroll={updateEnds}
+				onscroll={onScroll}
 			>
 				<!-- The right padding holds the last month label, which hangs past the last column: without it the
 					scrollable width follows that text's width, and a font loading after the graph has opened
@@ -181,11 +200,23 @@
 	</div>
 
 	<div class="flex justify-between gap-2">
-		<Button variant="outline" size="sm" disabled={atStart} onclick={() => scrollWeeks(-1)}>
+		<Button
+			variant="outline"
+			size="sm"
+			aria-disabled={atStart}
+			class="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+			onclick={() => scrollWeeks(-1)}
+		>
 			<ChevronLeft class="mr-1 h-4 w-4" aria-hidden="true" />
 			Earlier weeks
 		</Button>
-		<Button variant="outline" size="sm" disabled={atEnd} onclick={() => scrollWeeks(1)}>
+		<Button
+			variant="outline"
+			size="sm"
+			aria-disabled={atEnd}
+			class="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+			onclick={() => scrollWeeks(1)}
+		>
 			Later weeks
 			<ChevronRight class="ml-1 h-4 w-4" aria-hidden="true" />
 		</Button>

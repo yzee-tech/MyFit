@@ -116,13 +116,27 @@ test('the Earlier weeks and Later weeks buttons move the activity graph', async 
 	const later = page.getByRole('button', { name: 'Later weeks' });
 	const scrollLeft = () => graph(page).evaluate((el) => el.scrollLeft);
 	// At the newest end there is nothing later
-	await expect(later).toBeDisabled();
+	await expect(later).toHaveAttribute('aria-disabled', 'true');
 	const newest = await scrollLeft();
 
 	await earlier.click();
 	await expect.poll(scrollLeft).toBeLessThan(newest - 100);
-	await expect(later).toBeEnabled();
+	await expect(later).toHaveAttribute('aria-disabled', 'false');
 	await later.click();
 	await expect.poll(scrollLeft).toBeGreaterThan(newest - 2);
-	await expect(later).toBeDisabled();
+	await expect(later).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('the activity graph stays on the newest weeks when the screen narrows', async ({ page }) => {
+	// A phone turned from landscape to portrait: no scroll happens, so the graph has to notice the new width itself
+	await page.setViewportSize({ width: 844, height: 390 });
+	await page.goto('/profile');
+	await expect(graph(page)).toBeVisible();
+
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(cell(page, DATES.today.cellLabel)).toBeInViewport();
+	await expect
+		.poll(() => graph(page).evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft))
+		.toBeLessThanOrEqual(2);
+	await expect(page.getByRole('button', { name: 'Later weeks' })).toHaveAttribute('aria-disabled', 'true');
 });
