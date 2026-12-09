@@ -77,7 +77,8 @@
 	function updateEnds() {
 		if (!scroller) return;
 		atStart = scroller.scrollLeft <= 1;
-		atEnd = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 1;
+		// A pixel or two short counts as the end: scroll positions and sizes are rounded
+		atEnd = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 2;
 	}
 
 	onMount(() => {
@@ -125,7 +126,10 @@
 				tabindex="0"
 				onscroll={updateEnds}
 			>
-				<div class="w-max">
+				<!-- The right padding holds the last month label, which hangs past the last column: without it the
+					scrollable width follows that text's width, and a font loading after the graph has opened
+					on the newest end would leave it a few pixels short of it -->
+				<div class="w-max pr-6">
 					<!-- Month labels -->
 					<div class="relative mb-1 h-4">
 						{#each monthLabels as { month, weekIndex }}

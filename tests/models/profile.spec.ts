@@ -101,7 +101,7 @@ test('the activity graph opens on the newest weeks on a phone, and only the grap
 	// Scrolled to the newest end, with older weeks behind it
 	await expect
 		.poll(() => graph(page).evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft))
-		.toBeLessThanOrEqual(1);
+		.toBeLessThanOrEqual(2);
 	expect(await graph(page).evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
