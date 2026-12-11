@@ -5,6 +5,7 @@ import {
 	fetchWindowExerciseScope,
 	personalRecordExerciseSelect
 } from '$lib/server/personalRecordsSql';
+import { fetchProfileRecords } from '$lib/server/profileRecords';
 import { t } from '$lib/trpc/t';
 import { computePersonalRecords } from '$lib/utils/personalRecords';
 import { overviewStats, type StatsRanges } from '$lib/utils/stats';
@@ -130,6 +131,14 @@ export const stats = t.router({
 			}
 		);
 	}),
+
+	/**
+	 * The Profile's records: each exercise's current best of every record type, by muscle group, with the
+	 * lifetime totals and the milestone shelf. Reads all of the user's history, so the Profile asks once
+	 */
+	profileRecords: t.procedure
+		.input(z.strictObject({ utcOffsetMinutes: z.number().int().min(-840).max(840).optional() }).optional())
+		.query(({ ctx, input }) => fetchProfileRecords(ctx.userId, input?.utcOffsetMinutes)),
 
 	/**
 	 * The Stats overview for the last 7, 30 or 90 calendar days (against the same number before), the
