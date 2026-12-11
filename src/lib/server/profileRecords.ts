@@ -7,7 +7,8 @@ import { buildProfileRecords, type ProfileExerciseMeta } from '$lib/utils/profil
 import { isLevelUnit } from '$lib/utils/weightUnits';
 
 export async function fetchProfileRecords(userId: string, utcOffsetMinutes: number | undefined) {
-	// One cutoff for the history and the totals, so a workout saved meanwhile is in both or neither
+	// One cutoff for the history and the totals, so a workout started after it is in neither. The two reads are not one
+	// snapshot: a backdated workout saved, or one edited, between them can still show in one and not the other
 	const cutoff = new Date();
 	const [workouts, userSettings, assistanceWeightSets, totals] = await Promise.all([
 		prisma.workout.findMany({
