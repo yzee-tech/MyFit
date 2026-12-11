@@ -232,6 +232,36 @@ export function repsMilestoneThresholdsCrossed(before: number, after: number): n
 	return highest;
 }
 
+// The ladders the crossing functions above climb, for the Profile's shelf. The lists must stay in step with them
+// (a test checks the highest rung at or below a total is what the crossing from nothing gives)
+const LADDERS: Record<MilestoneType, { fixed: readonly number[]; tailFrom: number; step: number }> = {
+	workouts: { fixed: [10, 25, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500], tailFrom: 600, step: 100 },
+	volume: { fixed: [10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000], tailFrom: 1_500_000, step: 500_000 },
+	reps: { fixed: [1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000], tailFrom: 150_000, step: 50_000 }
+};
+
+/** Every milestone of a counter at or below `upTo`, lowest first */
+export function milestoneLadder(counter: MilestoneType, upTo: number): number[] {
+	const { fixed, tailFrom, step } = LADDERS[counter];
+	const rungs = fixed.filter((threshold) => threshold <= upTo);
+	for (let threshold = tailFrom; threshold <= upTo; threshold += step) rungs.push(threshold);
+	return rungs;
+}
+
+/** The first milestone of a counter above `total` */
+export function nextMilestone(counter: MilestoneType, total: number): number {
+	const { fixed, tailFrom, step } = LADDERS[counter];
+	const rung = fixed.find((threshold) => threshold > total);
+	if (rung !== undefined) return rung;
+	if (total < tailFrom) return tailFrom;
+	return tailFrom + (Math.floor((total - tailFrom) / step) + 1) * step;
+}
+
+/** A lifetime volume in the home unit, rounded the one way every milestone is judged */
+export function lifetimeVolumeInUnit(volumeKg: number, unit: WeightUnit): number {
+	return roundWeight(fromKg(volumeKg, isLevelUnit(unit) ? 'KG' : unit));
+}
+
 type BestEntry = { value: number; at: string; dayKey: string };
 
 type ExerciseBests = {
@@ -451,7 +481,7 @@ export function computePersonalRecords(
 	let totalReps = options.priorTotals?.reps ?? 0;
 
 	// Single conversion & rounding point for volume milestones so summing kg in SQL vs JS never drifts at a threshold
-	const volumeInHomeUnit = (kg: number) => roundWeight(fromKg(kg, homeUnit));
+	const volumeInHomeUnit = (kg: number) => lifetimeVolumeInUnit(kg, homeUnit);
 
 	// Highest milestone crossed inside the window per counter
 	const milestonesCrossed = new Map<
