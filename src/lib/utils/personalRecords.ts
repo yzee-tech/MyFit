@@ -348,6 +348,47 @@ function workoutVolumeKg(workout: PersonalRecordWorkout): number {
 	return volume;
 }
 
+/**
+ * The workout in which each milestone of each counter was first reached, walking the workouts oldest first
+ * with the same totals and volume rounding as the reducer. A threshold crossed by none (the totals differ
+ * from the walk by a rounding hair) is simply absent.
+ */
+export function milestoneWorkoutIds(
+	workouts: readonly PersonalRecordWorkout[],
+	homeWeightUnit: WeightUnit
+): Record<MilestoneType, Map<number, string>> {
+	const found: Record<MilestoneType, Map<number, string>> = {
+		workouts: new Map(),
+		volume: new Map(),
+		reps: new Map()
+	};
+	const sorted = [...workouts].sort(
+		(a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime() || a.id.localeCompare(b.id)
+	);
+	const totals = { workouts: 0, volumeKg: 0, reps: 0 };
+	for (const workout of sorted) {
+		const before = {
+			workouts: totals.workouts,
+			volume: lifetimeVolumeInUnit(totals.volumeKg, homeWeightUnit),
+			reps: totals.reps
+		};
+		totals.workouts += 1;
+		totals.volumeKg += workoutVolumeKg(workout);
+		totals.reps += workoutReps(workout);
+		const after = {
+			workouts: totals.workouts,
+			volume: lifetimeVolumeInUnit(totals.volumeKg, homeWeightUnit),
+			reps: totals.reps
+		};
+		for (const counter of MILESTONE_ORDER) {
+			for (const threshold of milestoneLadder(counter, after[counter])) {
+				if (threshold > before[counter] && !found[counter].has(threshold)) found[counter].set(threshold, workout.id);
+			}
+		}
+	}
+	return found;
+}
+
 /** Calendar YYYY-MM-DD at a client UTC offset (minutes from `Date.prototype.getTimezoneOffset()`) */
 export function offsetDateKey(date: Date, utcOffsetMinutes: number): string {
 	const shifted = new Date(date.getTime() - utcOffsetMinutes * 60_000);

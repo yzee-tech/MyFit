@@ -46,7 +46,10 @@ export type ProfileGroup = {
 	exercises: ProfileExercise[];
 };
 
-export type ProfileShelfEntry = { total: number; earned: number[]; next: number };
+/** An earned milestone and the workout that reached it (null if the walk of the workouts did not reach it) */
+export type ProfileEarnedMilestone = { threshold: number; workoutId: string | null };
+
+export type ProfileShelfEntry = { total: number; earned: ProfileEarnedMilestone[]; next: number };
 
 export type ProfileRecords = {
 	homeWeightUnit: WeightUnit;
@@ -73,8 +76,9 @@ export function buildProfileRecords(input: {
 	meta: ReadonlyMap<string, ProfileExerciseMeta>;
 	totals: { workouts: number; volumeKg: number; reps: number };
 	homeWeightUnit: WeightUnit;
+	milestoneWorkoutIds: Record<MilestoneType, ReadonlyMap<number, string>>;
 }): ProfileRecords {
-	const { rows, meta, totals, homeWeightUnit } = input;
+	const { rows, meta, totals, homeWeightUnit, milestoneWorkoutIds } = input;
 
 	// Newest day first: the first item of a type for an exercise is the one that holds the record now
 	const exercises = new Map<string, ProfileExercise>();
@@ -122,7 +126,10 @@ export function buildProfileRecords(input: {
 
 	const shelfOf = (counter: MilestoneType, total: number): ProfileShelfEntry => ({
 		total,
-		earned: milestoneLadder(counter, total),
+		earned: milestoneLadder(counter, total).map((threshold) => ({
+			threshold,
+			workoutId: milestoneWorkoutIds[counter].get(threshold) ?? null
+		})),
 		next: nextMilestone(counter, total)
 	});
 	const medalCount = sortedGroups.reduce((sum, group) => sum + group.medalCount, 0);

@@ -49,7 +49,7 @@ type Entry = (
 
 /** One workout of the given exercises (a linked exercise, or a saved name and group for an unlinked one) */
 async function logWorkout(userId: string, at: Date, entries: Entry[]) {
-	await prisma.workout.create({
+	const workout = await prisma.workout.create({
 		data: {
 			userId,
 			userBodyweight: 80,
@@ -84,6 +84,7 @@ async function logWorkout(userId: string, at: Date, entries: Entry[]) {
 			}
 		}
 	});
+	return workout.id;
 }
 
 const lift = (load: number) => [{ reps: 5, load }];
@@ -213,16 +214,26 @@ test('the milestone shelf follows the lifetime totals and the ladders the dashbo
 	// The shelf: 9 workouts have earned nothing yet, the 10th earns the first medal
 	const nine = await makeUser();
 	const ten = await makeUser();
+	const squat = await prisma.exercise.create({
+		data: { userId: ten.userId, name: 'Squat', targetMuscleGroup: 'Chest' }
+	});
+	let tenth = '';
 	for (let i = 0; i < 10; i++) {
 		if (i < 9) await logWorkout(nine.userId, daysAgo(30 - i), []);
-		await logWorkout(ten.userId, daysAgo(30 - i), []);
+		// The 10th also lifts 1000 reps at 10 kg: 10,000 kg of volume and 1,000 reps, so all three counters cross in it
+		tenth = await logWorkout(
+			ten.userId,
+			daysAgo(30 - i),
+			i === 9 ? [{ exercise: squat, sets: [{ reps: 1000, load: 10 }] }] : []
+		);
 	}
 	const before = await nine.caller.stats.profileRecords({ utcOffsetMinutes: 0 });
 	expect(before.shelf.workouts).toEqual({ total: 9, earned: [], next: 10 });
+	// Each earned medal says which workout crossed it, so the Profile can open that workout
 	const after = await ten.caller.stats.profileRecords({ utcOffsetMinutes: 0 });
-	expect(after.shelf.workouts).toEqual({ total: 10, earned: [10], next: 25 });
-	expect(after.shelf.volume).toEqual({ total: 0, earned: [], next: 10000 });
-	expect(after.shelf.reps).toEqual({ total: 0, earned: [], next: 1000 });
+	expect(after.shelf.workouts).toEqual({ total: 10, earned: [{ threshold: 10, workoutId: tenth }], next: 25 });
+	expect(after.shelf.volume).toEqual({ total: 10000, earned: [{ threshold: 10000, workoutId: tenth }], next: 25000 });
+	expect(after.shelf.reps).toEqual({ total: 1000, earned: [{ threshold: 1000, workoutId: tenth }], next: 2500 });
 });
 
 test('a win near midnight is on the phone’s day, not the UTC day', async () => {

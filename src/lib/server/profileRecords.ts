@@ -2,7 +2,12 @@
 import { prisma } from '$lib/prisma';
 import { fetchPriorLifetimeTotals, personalRecordExerciseSelect } from '$lib/server/personalRecordsSql';
 import { measureOfSets } from '$lib/utils/measure';
-import { computePersonalRecords, exerciseKeyOf, type PersonalRecordWorkoutExercise } from '$lib/utils/personalRecords';
+import {
+	computePersonalRecords,
+	exerciseKeyOf,
+	milestoneWorkoutIds,
+	type PersonalRecordWorkoutExercise
+} from '$lib/utils/personalRecords';
 import { buildProfileRecords, type ProfileExerciseMeta } from '$lib/utils/profileRecords';
 import { isLevelUnit } from '$lib/utils/weightUnits';
 
@@ -69,5 +74,11 @@ export async function fetchProfileRecords(userId: string, utcOffsetMinutes: numb
 		}
 	);
 
-	return buildProfileRecords({ rows: result.rows, meta, totals, homeWeightUnit });
+	return buildProfileRecords({
+		rows: result.rows,
+		meta,
+		totals,
+		homeWeightUnit,
+		milestoneWorkoutIds: milestoneWorkoutIds(workouts, homeWeightUnit)
+	});
 }
