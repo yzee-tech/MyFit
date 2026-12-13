@@ -366,12 +366,13 @@ export function milestoneWorkoutIds(
 		(a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime() || a.id.localeCompare(b.id)
 	);
 	const totals = { workouts: 0, volumeKg: 0, reps: 0 };
+	// The next rung of each counter still to be reached: a workout only walks the rungs it crosses
+	const next: Record<MilestoneType, number> = {
+		workouts: nextMilestone('workouts', 0),
+		volume: nextMilestone('volume', 0),
+		reps: nextMilestone('reps', 0)
+	};
 	for (const workout of sorted) {
-		const before = {
-			workouts: totals.workouts,
-			volume: lifetimeVolumeInUnit(totals.volumeKg, homeWeightUnit),
-			reps: totals.reps
-		};
 		totals.workouts += 1;
 		totals.volumeKg += workoutVolumeKg(workout);
 		totals.reps += workoutReps(workout);
@@ -381,8 +382,9 @@ export function milestoneWorkoutIds(
 			reps: totals.reps
 		};
 		for (const counter of MILESTONE_ORDER) {
-			for (const threshold of milestoneLadder(counter, after[counter])) {
-				if (threshold > before[counter] && !found[counter].has(threshold)) found[counter].set(threshold, workout.id);
+			while (next[counter] <= after[counter]) {
+				found[counter].set(next[counter], workout.id);
+				next[counter] = nextMilestone(counter, next[counter]);
 			}
 		}
 	}
