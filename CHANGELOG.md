@@ -2,6 +2,14 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-13: progression switch and Next inside the picked routine card
+
+### Changed
+
+- On the workout **Start** screen, picking a routine (or **Blank workout**) now opens **Counts toward progression**
+  and **Next** right inside that card instead of at the bottom of the page, so you don't have to scroll past a long
+  routine list to start.
+
 ## 2026-12-09: the activity graph opens on your latest weeks
 
 ### Changed

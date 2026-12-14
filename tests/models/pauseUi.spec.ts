@@ -82,6 +82,63 @@ test('start page: the switch shows for a routine in an active block and for a bl
 	await expect(page.getByTestId('counts-for-progression-help')).toHaveText(HELP_ON);
 });
 
+test('start page: progression switch and Next appear inside the selected routine card only and move when selection changes', async ({
+	page,
+	userData
+}) => {
+	const { caller } = await seedBlock(userData.userId);
+	await caller.exerciseSplits.save({
+		routines: [
+			{ name: 'Pull A', weightUnit: 'KG' },
+			{ name: 'Push A', weightUnit: 'KG' }
+		],
+		routineExercises: [[{ ...rows, exerciseIndex: 0, sets: 3 }], [{ ...rows, exerciseIndex: 0, sets: 3 }]]
+	});
+
+	await openStartPage(page);
+	// Nothing selected: prompt visible, zero progression switches and zero Next buttons anywhere
+	await expect(page.getByText('Pick a routine', { exact: true })).toBeVisible();
+	await expect(switchOf(page)).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0);
+
+	const pullCard = page.getByTestId('routine-option-card').filter({ hasText: 'Pull A' });
+	const pushCard = page.getByTestId('routine-option-card').filter({ hasText: 'Push A' });
+	const blankCard = page.getByTestId('routine-card-blank');
+
+	// Selecting Pull A expands it inline with the switch and Next; other cards stay collapsed
+	await pickRoutine(page, 'Pull A');
+	await expect(pullCard.getByRole('switch', { name: 'Counts toward progression' })).toBeChecked();
+	await expect(pullCard.getByTestId('counts-for-progression-help')).toHaveText(HELP_ON);
+	await expect(pullCard.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
+	await expect(pushCard.getByRole('switch')).toHaveCount(0);
+	await expect(pushCard.getByRole('button', { name: 'Next' })).toHaveCount(0);
+	await expect(blankCard.getByRole('switch')).toHaveCount(0);
+	await expect(blankCard.getByRole('button', { name: 'Next' })).toHaveCount(0);
+	await expect(switchOf(page)).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(1);
+
+	// Switching to Push A collapses Pull A and moves the controls into Push A
+	await pickRoutine(page, 'Push A');
+	await expect(pullCard.getByRole('switch')).toHaveCount(0);
+	await expect(pullCard.getByRole('button', { name: 'Next' })).toHaveCount(0);
+	await expect(pushCard.getByRole('switch', { name: 'Counts toward progression' })).toBeChecked();
+	await expect(pushCard.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
+	await expect(blankCard.getByRole('switch')).toHaveCount(0);
+	await expect(switchOf(page)).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(1);
+
+	// Switching to Blank workout collapses Push A and moves the inline switch and Next into Blank workout
+	await pickRoutine(page, 'Blank workout');
+	await expect(pushCard.getByRole('switch')).toHaveCount(0);
+	await expect(pushCard.getByRole('button', { name: 'Next' })).toHaveCount(0);
+	await expect(blankCard.getByRole('switch', { name: 'Counts toward progression' })).toBeChecked();
+	await expect(blankCard.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
+	await switchOf(page).click();
+	await expect(blankCard.getByTestId('counts-for-progression-help')).toHaveText(HELP_OFF);
+	await expect(switchOf(page)).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(1);
+});
+
 test('start page, no block at all: the switch is there for a blank workout, and a workout switched off is saved as not counting', async ({
 	page,
 	userData

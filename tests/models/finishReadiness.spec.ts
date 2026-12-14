@@ -279,6 +279,7 @@ test.describe('what the start page shows once the automatic pause has been appli
 		await seedOverdueBlock(userData.userId);
 		const fresh = await hold(page, '**/trpc/workouts.getTodaysWorkoutData*');
 		await openStart(page);
+		await pickRoutine(page, 'Pull A');
 		// Not paused yet, so the switch starts on
 		await expect(switchOf(page)).toBeChecked();
 		await switchOf(page).click();
