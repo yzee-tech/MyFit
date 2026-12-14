@@ -584,7 +584,7 @@ test.describe('Extend: a block past its planned weeks', () => {
 		await page.goto('/workouts');
 		await page.getByLabel('create-workout').click();
 		await page.getByPlaceholder('Type here').fill('80');
-		await expect(page.getByText('Past its planned weeks')).toBeVisible();
+		await expect(page.getByText('Block past its planned schedule')).toBeVisible();
 		await expect.poll(async () => (await blockRow(block.id)).pauses.length).toBe(1);
 		const [pause] = (await blockRow(block.id)).pauses;
 		// Paused where the plan ended (midnight, 28 days after the start day), not when it was noticed
@@ -643,7 +643,7 @@ test.describe('Extend: a block past its planned weeks', () => {
 	}) => {
 		const { caller, block } = await seedBlock(userData.userId, { weeklyRIR: [3, 2, 1, -1], startedDaysAgo: 40 });
 		await page.goto(`/mesocycles/${block.id}`);
-		await expect(page.getByTestId('mesocycle-past-plan')).toBeVisible();
+		await expect(page.getByTestId('mesocycle-past-plan')).toContainText('Block past its planned schedule');
 		await expect(page.getByTestId('mesocycle-paused-badge')).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Extend' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0);
@@ -659,7 +659,7 @@ test.describe('Extend: a block past its planned weeks', () => {
 		const { block } = await seedBlock(userData.userId, { weeklyRIR: [3, 2, 1, -1], startedDaysAgo: 40 });
 		await page.goto('/workouts');
 		await page.getByLabel('create-workout').click();
-		await expect(page.getByText('Past its planned weeks')).toBeVisible();
+		await expect(page.getByText('Block past its planned schedule')).toBeVisible();
 		await expect.poll(async () => (await blockRow(block.id)).pauses.length).toBe(1);
 		const before = await blockRow(block.id);
 		// The pause is there and open before Finish; the empty list would also have "nothing open"
@@ -677,7 +677,7 @@ test.describe('Extend: a block past its planned weeks', () => {
 		expect(saved.startDate?.toISOString()).toBe(before.startDate?.toISOString());
 	});
 
-	test('a workout started after the plan ended is an ordinary workout, and the block shows "Past its planned weeks"', async ({
+	test('a workout started after the plan ended is an ordinary workout, and the block shows "Block past its planned schedule"', async ({
 		page,
 		userData
 	}) => {

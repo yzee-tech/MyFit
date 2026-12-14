@@ -256,7 +256,8 @@ test('duplicate, move and delete from the card menu, saved straight away', async
 
 	// The start page follows the order (no block)
 	await page.goto('/workouts/manage/start');
-	await expect(page.getByRole('radio').first()).toContainText('Pull A');
+	await expect(page.getByRole('radio').first()).toContainText('Blank workout');
+	await expect(page.getByRole('radio').nth(1)).toContainText('Pull A');
 	const startNames = await page.getByRole('radio').allTextContents();
 	expect(startNames.findIndex((text) => text.startsWith('Legs B'))).toBeLessThan(
 		startNames.findIndex((text) => text.startsWith('Push B'))
@@ -387,9 +388,10 @@ test('the current mesocycle uses My routines: a rename, set counts, overrides, a
 
 	// The start page lists My routines in their order, for the mesocycle
 	await page.goto('/workouts/manage/start');
-	await expect(page.getByRole('radio').first()).toContainText('Hotel – Pull');
+	await expect(page.getByRole('radio').first()).toContainText('Blank workout');
+	await expect(page.getByRole('radio').nth(1)).toContainText('Hotel – Pull');
 	const startNames = (await page.getByRole('radio').allTextContents()).map((text) => text.split(/ (Not|Done)/)[0]);
-	expect(startNames.slice(0, 5)).toEqual(['Hotel – Pull', 'Push A', 'Pull B', 'Legs A', 'Push B']);
+	expect(startNames.slice(1, 6)).toEqual(['Hotel – Pull', 'Push A', 'Pull B', 'Legs A', 'Push B']);
 
 	// The mesocycle shows them read-only, without Legs B, with a way to edit My routines
 	await page.goto(`/mesocycles/${block.id}`);

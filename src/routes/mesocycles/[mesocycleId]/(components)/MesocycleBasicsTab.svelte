@@ -236,7 +236,7 @@
 			</div>
 			{#if pastPlan}
 				<span class="text-sm" data-testid="mesocycle-past-plan">
-					Past its planned weeks: it can be extended with more weeks, or finished.
+					Block past its planned schedule: it can be extended with more weeks, or finished.
 				</span>
 			{/if}
 			{#if settleState === 'error' && finishNotReady}
