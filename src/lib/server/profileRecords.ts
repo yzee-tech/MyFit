@@ -13,11 +13,12 @@ import { buildProfileRecords, type ProfileExerciseMeta } from '$lib/utils/profil
 import { isLevelUnit } from '$lib/utils/weightUnits';
 
 export async function fetchProfileRecords(userId: string, timeZone: string | undefined) {
-	// All of the user's workouts in one read: the records, the lifetime totals and the milestones all come from this
-	// one set, so they always agree (and match the Profile's own workout count, which has no cutoff either)
+	// One read of the user's workouts that have started by now: records, lifetime totals and milestones all come from
+	// this one list, so they always agree. A workout dated after the server's clock (a phone set ahead) counts toward none
+	const cutoff = new Date();
 	const [workouts, userSettings, assistanceWeightSets] = await Promise.all([
 		prisma.workout.findMany({
-			where: { userId },
+			where: { userId, startedAt: { lt: cutoff } },
 			orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
 			select: {
 				id: true,
@@ -73,8 +74,7 @@ export async function fetchProfileRecords(userId: string, timeZone: string | und
 
 	const result = computePersonalRecords(
 		workouts,
-		// Everything: no workout is left out for starting after the server's clock
-		{ from: new Date(0), to: new Date(Date.UTC(9999, 0, 1)) },
+		{ from: new Date(0), to: cutoff },
 		{
 			homeWeightUnit,
 			assistanceWeightSetIds: new Set(assistanceWeightSets.map((ws) => ws.id)),

@@ -297,3 +297,20 @@ test('one workout can reach several milestones, each named after it, and pounds 
 	const records = await caller.stats.profileRecords({ timeZone: 'UTC' });
 	expect(records.shelf.volume).toEqual({ total: 10000, earned: [{ threshold: 10000, workoutId: heavy }], next: 25000 });
 });
+
+test('a future-dated workout counts toward no medal, total or milestone', async () => {
+	const { userId, caller } = await makeUser();
+	const press = await prisma.exercise.create({ data: { userId, name: 'Strict press', targetMuscleGroup: 'Chest' } });
+	await logWorkout(userId, daysAgo(10), [{ exercise: press, sets: lift(40) }]);
+	await logWorkout(userId, daysAgo(5), [{ exercise: press, sets: lift(45) }]);
+	// A phone clock set ahead: a bigger lift and a 10th workout in the future, that the server's clock has not reached
+	for (let i = 0; i < 7; i++) await logWorkout(userId, daysAgo(20 + i), []);
+	await logWorkout(userId, daysAgo(-3), [{ exercise: press, sets: lift(100) }]);
+
+	const records = await caller.stats.profileRecords({ timeZone: 'UTC' });
+	const weight = records.groups.flatMap((g) => g.exercises)[0].medals.find((medal) => medal.type === 'weight');
+	expect(weight?.item).toMatchObject({ valueKg: 45 });
+	expect(records.trophy.latestDayKey).toBe(utcDay(daysAgo(5)));
+	// Nine workouts so far: the future one would have been the 10th
+	expect(records.shelf.workouts).toEqual({ total: 9, earned: [], next: 10 });
+});
