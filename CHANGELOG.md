@@ -2,6 +2,14 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-15: a steadier automated check of the New exercise form
+
+### Changed
+
+- No change you can see in the app. An automated check of the **New exercise** form, which measures where the note
+  sits while the form slides open, now reads all its positions at one moment, so it no longer fails now and then on a
+  slow test machine.
+
 ## 2026-12-15: compact muscle lists on Start workout routine cards
 
 ### Changed
