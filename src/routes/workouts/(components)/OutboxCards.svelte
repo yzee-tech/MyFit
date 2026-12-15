@@ -1,16 +1,20 @@
 <script lang="ts">
 	import ResponsiveDialog from '$lib/components/ResponsiveDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
 	import { formatWorkoutDate } from '$lib/utils/calendarDays';
+	import { tooFarAhead } from '$lib/utils/futureTimes';
 	import type { OutboxEntry } from '$lib/utils/outbox';
-	import { formatWorkoutLength } from '$lib/utils/workoutLength';
+	import { formatWorkoutLength, workoutMinutes } from '$lib/utils/workoutLength';
 	import { workoutOutbox } from '$lib/workoutOutbox.svelte';
 	import { toast } from 'svelte-sonner';
 
 	/**
 	 * The workouts still waiting on this phone, at the top of the Workouts list: "Not sent yet" with Send now,
-	 * or "Couldn't be sent" with the reason and Retry, Discard and Copy details. Each shows its date, name,
-	 * length and number of sets (not its volume: that is worked out on the server)
+	 * or "Couldn't be sent" with the reason and Retry, Discard and Copy details (and, refused for a time too far
+	 * ahead, Fix date and time: Retry would send the same time). Each shows its date, name, length and number
+	 * of sets (not its volume: that is worked out on the server)
 	 */
 	let discarding: OutboxEntry | null = $state(null);
 	let discardOpen = $state(false);
@@ -29,6 +33,42 @@
 			toast.error("Couldn't copy: the text is shown to select");
 			shownText = { clientId: entry.clientId, text: result.text };
 		}
+	}
+
+	// Fix date and time: the workout's local date, start time and length, prefilled with what it was stamped with
+	let fixing: OutboxEntry | null = $state(null);
+	let fixOpen = $state(false);
+	let fixDate = $state('');
+	let fixTime = $state('');
+	let fixMinutes = $state(0);
+	const pad = (value: number) => String(value).padStart(2, '0');
+	let fixStart = $derived(new Date(`${fixDate}T${fixTime}`));
+	// On this phone's clock, which may be the wrong one: a hint, the server decides
+	let fixStillAhead = $derived(tooFarAhead(fixStart));
+
+	function askFix(entry: OutboxEntry) {
+		const start = new Date(entry.request.workoutData.startedAt ?? entry.queuedAt);
+		const end = new Date(entry.request.workoutData.endedAt ?? start);
+		fixDate = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
+		fixTime = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
+		fixMinutes = workoutMinutes(start, end);
+		fixing = entry;
+		fixOpen = true;
+	}
+
+	async function saveFix() {
+		if (!fixing) return;
+		const minutes = Math.round(Number(fixMinutes));
+		if (Number.isNaN(fixStart.getTime()) || !Number.isFinite(minutes) || minutes < 0) {
+			toast.error('Enter a date, a start time and a length');
+			return;
+		}
+		const clientId = fixing.clientId;
+		const start = fixStart;
+		const end = new Date(start.getTime() + Math.min(minutes, 600) * 60000);
+		fixOpen = false;
+		fixing = null;
+		if (!(await workoutOutbox.fixTimes(clientId, start, end))) toast.error("Couldn't change it on this phone");
 	}
 
 	function askDiscard(entry: OutboxEntry) {
@@ -102,6 +142,11 @@
 					Discard
 				</Button>
 				<Button class="h-8" onclick={() => copy(entry)} size="sm" variant="outline">Copy details</Button>
+				{#if entry.fixTimes}
+					<Button class="h-8" disabled={workoutOutbox.sending} onclick={() => askFix(entry)} size="sm">
+						Fix date and time
+					</Button>
+				{/if}
 			{:else}
 				<Button class="h-8" disabled={workoutOutbox.sending} onclick={() => workoutOutbox.send('manual')} size="sm">
 					Send now
@@ -130,4 +175,26 @@
 		{/if}
 	{/snippet}
 	<Button data-testid="outbox-discard-confirm" onclick={discard} variant="destructive">Discard</Button>
+</ResponsiveDialog>
+
+<ResponsiveDialog cancelLabel="Cancel" title="Fix date and time" bind:open={fixOpen}>
+	{#snippet description()}
+		{#if fixing}
+			{fixing.label}: when it really started, and how long it took. It is then sent again.
+		{/if}
+	{/snippet}
+	<div class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
+		<Label for="outbox-fix-date">Date</Label>
+		<Input id="outbox-fix-date" required type="date" bind:value={fixDate} />
+		<Label for="outbox-fix-time">Start time</Label>
+		<Input id="outbox-fix-time" required type="time" bind:value={fixTime} />
+		<Label for="outbox-fix-minutes">Length (min)</Label>
+		<Input id="outbox-fix-minutes" max={600} min={0} step={1} type="number" bind:value={fixMinutes} />
+	</div>
+	{#if fixStillAhead}
+		<p class="text-sm text-destructive" data-testid="outbox-fix-ahead">
+			The start time is more than an hour from now. Pick a time that has already passed.
+		</p>
+	{/if}
+	<Button onclick={saveFix}>Save and send</Button>
 </ResponsiveDialog>

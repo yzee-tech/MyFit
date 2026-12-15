@@ -320,6 +320,44 @@ test('a workout refused after it waited: its reason is shown, and Retry, Discard
 	expect(await prisma.workoutOfMesocycle.count({ where: { workoutId: saved[0].id } })).toBe(0);
 });
 
+test('a waiting workout refused for a time in the future: Fix date and time corrects it on the phone and sends it', async ({
+	page,
+	userData
+}) => {
+	// Stamped by a phone clock set hours ahead
+	const ahead = waitingEntry(userData.userId);
+	const start = new Date(Date.now() + 3 * 3600000);
+	(ahead.request.workoutData as Record<string, unknown>).startedAt = start.toISOString();
+	(ahead.request.workoutData as Record<string, unknown>).endedAt = new Date(start.getTime() + 45 * 60000).toISOString();
+	await seedOutbox(page, [ahead]);
+	await page.goto('/workouts');
+
+	// Sent when the app opens and refused: kept, with the time to fix and a way to fix it (Retry would send the same time)
+	const card = page.getByTestId('outbox-card');
+	await expect(card.getByTestId('outbox-card-reason')).toContainText('start time');
+	expect(await savedWorkouts(userData.userId)).toHaveLength(0);
+	await card.getByRole('button', { name: 'Fix date and time' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByLabel('Length (min)')).toHaveValue('45');
+	const yesterday = await page.evaluate(() => {
+		const date = new Date(Date.now() - 86400000);
+		return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+	});
+	await dialog.getByLabel('Date', { exact: true }).fill(yesterday);
+	await dialog.getByLabel('Start time').fill('18:00');
+	await dialog.getByRole('button', { name: 'Save and send' }).click();
+
+	// Sent with the new time; the same workout (its id), length and sets
+	await expect(card).toHaveCount(0);
+	expect(await outboxOf(page)).toHaveLength(0);
+	const saved = await savedWorkouts(userData.userId);
+	expect(saved.map((workout) => workout.id)).toEqual([ahead.clientId]);
+	const expectedStart = await page.evaluate((day) => new Date(`${day}T18:00`).getTime(), yesterday);
+	expect(saved[0].startedAt.getTime()).toBe(expectedStart);
+	expect(saved[0].endedAt.getTime() - saved[0].startedAt.getTime()).toBe(45 * 60000);
+	expect(await prisma.workoutExerciseSet.count({ where: { workoutExercise: { workoutId: ahead.clientId } } })).toBe(1);
+});
+
 test('Copy details on a phone that won’t copy shows the text to select', async ({ page, userData }) => {
 	const refused = waitingEntry(userData.userId, { state: 'refused', attempts: 1, lastError: 'Block not found' });
 	await seedOutbox(page, [refused]);

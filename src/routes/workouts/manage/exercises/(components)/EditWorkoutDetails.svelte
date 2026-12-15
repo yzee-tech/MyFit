@@ -3,14 +3,17 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
+	import { timeTooFarAhead } from '$lib/utils/futureTimes';
 	import { formatWorkoutLength, workoutMinutes } from '$lib/utils/workoutLength';
 	import { fromKg, roundWeight, toKg, unitLabel } from '$lib/utils/weightUnits';
 	import EditIcon from 'virtual:icons/lucide/pencil';
 	import { workoutRunes } from '../../workoutRunes.svelte';
 
-	/** Open from the start, e.g. from "check times?" */
+	/** Open from the start, e.g. from "check times?" or a Save refused for its time */
 	let { open = false }: { open?: boolean } = $props();
 	let editing = $state(open);
+	// A past workout has a length to edit; a new one ends at its last ticked set, whatever is typed here
+	let pastWorkout = $derived(workoutRunes.editingWorkoutId !== null);
 
 	const homeUnit = $page.data.homeWeightUnit ?? 'KG';
 	const pad = (value: number) => String(value).padStart(2, '0');
@@ -28,7 +31,8 @@
 			time: `${pad(startedAt.getHours())}:${pad(startedAt.getMinutes())}`,
 			minutes: workoutMinutes(startedAt, endedAt),
 			bodyweight: typeof bodyweight === 'number' ? roundWeight(fromKg(bodyweight, homeUnit)) : undefined,
-			inFuture: startedAt.getTime() > Date.now()
+			// Saving refuses a time more than an hour ahead (a wrong date, a phone clock set wrong): said here first
+			ahead: timeTooFarAhead({ start: startedAt, end: pastWorkout ? endedAt : undefined })
 		};
 	});
 
@@ -98,18 +102,21 @@
 				type="time"
 				value={details.time}
 			/>
-			<Label for="workout-length-minutes">Length (min)</Label>
-			<Input
-				id="workout-length-minutes"
-				max={600}
-				min={0}
-				onchange={(e) => setTime({ minutes: e.currentTarget.valueAsNumber })}
-				step={1}
-				type="number"
-				value={details.minutes}
-			/>
-			<span></span>
-			<span class="text-sm text-muted-foreground" data-testid="workout-ended-at">Ended {timeOf(details.endedAt)}</span>
+			{#if pastWorkout}
+				<Label for="workout-length-minutes">Length (min)</Label>
+				<Input
+					id="workout-length-minutes"
+					max={600}
+					min={0}
+					onchange={(e) => setTime({ minutes: e.currentTarget.valueAsNumber })}
+					step={1}
+					type="number"
+					value={details.minutes}
+				/>
+				<span></span>
+				<span class="text-sm text-muted-foreground" data-testid="workout-ended-at">Ended {timeOf(details.endedAt)}</span
+				>
+			{/if}
 			<Label for="workout-bodyweight">Bodyweight ({unitLabel(homeUnit)})</Label>
 			<Input
 				id="workout-bodyweight"
@@ -120,8 +127,14 @@
 				value={details.bodyweight}
 			/>
 		</div>
-		{#if details.inFuture}
-			<p class="mt-2 text-sm text-destructive" data-testid="workout-in-future">This is in the future</p>
+		{#if details.ahead === 'start'}
+			<p class="mt-2 text-sm text-destructive" data-testid="workout-in-future">
+				The start time is more than an hour from now. Pick a time that has already passed.
+			</p>
+		{:else if details.ahead === 'end'}
+			<p class="mt-2 text-sm text-destructive" data-testid="workout-in-future">
+				The end time is more than an hour from now. Make it shorter, or start it earlier.
+			</p>
 		{/if}
 		<div class="mt-2 flex justify-end">
 			<Button onclick={() => (editing = false)} size="sm" variant="secondary">Done</Button>

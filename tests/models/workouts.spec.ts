@@ -1623,6 +1623,35 @@ test('editing a past workout: its date, start time and length on its exercises; 
 	await expect(page.getByTestId('workout-length')).toHaveText('1 h 15 min');
 });
 
+test('editing a past workout: a time more than an hour ahead is refused on Save, saying which, and is fixed right there', async ({
+	page,
+	userData
+}) => {
+	const workout = await createPastWorkout(userData.userId);
+	await editPastWorkout(page, workout.id);
+	await page.getByLabel('Edit date, time and bodyweight').click();
+	const iso = (date: Date) =>
+		`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+	await page.getByLabel('Date', { exact: true }).fill(iso(new Date(Date.now() + 2 * 86400000)));
+	await page.getByLabel('Date', { exact: true }).blur();
+	await expect(page.getByTestId('workout-in-future')).toContainText('start time');
+	// Done only closes the panel: Save is where it is refused
+	await page.getByRole('button', { name: 'Done' }).click();
+	await page.getByRole('button', { name: 'Next' }).click();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('times-to-fix')).toContainText('start time');
+	await expect(page).toHaveURL(/\/workouts\/manage\/overview/);
+	expect((await prisma.workout.findUniqueOrThrow({ where: { id: workout.id } })).startedAt).toEqual(workout.startedAt);
+
+	// The date and time are there to fix, and Save goes through
+	await page.getByLabel('Date', { exact: true }).fill(iso(workout.startedAt));
+	await page.getByLabel('Date', { exact: true }).blur();
+	await expect(page.getByTestId('workout-in-future')).toHaveCount(0);
+	await saveWorkout(page);
+	const saved = await prisma.workout.findUniqueOrThrow({ where: { id: workout.id } });
+	expect(iso(saved.startedAt)).toBe(iso(workout.startedAt));
+});
+
 test('editing a past workout: a length-only edit, or the same start time typed again, keeps the start instant to the millisecond', async ({
 	page,
 	userData

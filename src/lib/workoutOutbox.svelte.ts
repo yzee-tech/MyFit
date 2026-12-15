@@ -10,6 +10,7 @@ import { trpc } from '$lib/trpc/client';
 import type { RouterInputs } from '$lib/trpc/router';
 import {
 	byStartedAt,
+	outboxLabel,
 	readOutbox,
 	retryWaitMs,
 	runOutbox,
@@ -168,6 +169,37 @@ function createWorkoutOutbox() {
 			);
 			if (writeOutbox(localStorage, next)) all = next;
 			return send('manual');
+		},
+		/**
+		 * A workout refused for its time, with the date and time fixed on the phone: the same workout (its id, which
+		 * keeps a second send from saving it twice), sets and note, sent again now. False if the phone won't keep it
+		 */
+		async fixTimes(clientId: string, startedAt: Date, endedAt: Date) {
+			const next = readOutbox(localStorage).entries.map((entry) => {
+				if (entry.clientId !== clientId) return entry;
+				const request = {
+					...entry.request,
+					workoutData: {
+						...entry.request.workoutData,
+						startedAt: startedAt.toISOString(),
+						endedAt: endedAt.toISOString()
+					}
+				};
+				return {
+					...entry,
+					request,
+					label: outboxLabel(request),
+					state: 'waiting' as const,
+					attempts: 0,
+					lastAttemptAt: null,
+					lastError: null,
+					fixTimes: undefined
+				};
+			});
+			if (!writeOutbox(localStorage, next)) return false;
+			all = next;
+			await send('manual');
+			return true;
 		},
 		discard(clientId: string) {
 			const next = readOutbox(localStorage).entries.filter((entry) => entry.clientId !== clientId);

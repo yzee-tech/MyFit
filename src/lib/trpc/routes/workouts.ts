@@ -41,6 +41,7 @@ import {
 	type WorkoutExercise
 } from '@prisma/client';
 import { TRPCError } from '@trpc/server';
+import { futureTimeRefusal, timeTooFarAhead } from '$lib/utils/futureTimes';
 import { monthInput } from './stats';
 import { ignoreExerciseLink } from '$lib/trpc/exerciseLinkInput';
 import { APP_UPDATED_MESSAGE } from '$lib/trpc/appUpdated';
@@ -261,6 +262,15 @@ const workoutInputDataSchema = z.object({
 		.optional(),
 	note: z.string().optional()
 });
+
+/**
+ * Refuses a start (or, for an edit, an end) more than an hour after the server's clock, saying which. Its own
+ * code (422), so a workout waiting on the phone can be fixed from the refusal (classifyFailure in $lib/utils/outbox)
+ */
+function assertNotTooFarAhead(times: { start?: Date | string; end?: Date | string }) {
+	const which = timeTooFarAhead(times);
+	if (which) throw new TRPCError({ code: 'UNPROCESSABLE_CONTENT', message: futureTimeRefusal(which) });
+}
 
 /**
  * A new workout as the server takes it. A workout saved with no signal waits on the phone as exactly this
@@ -893,6 +903,8 @@ export const workouts = t.router({
 			const already = await alreadySavedWorkout(ctx.userId, input.clientId);
 			if (already) return already;
 		}
+		// After the duplicate check: a workout already saved is "already saved", whatever its time says now
+		assertNotTooFarAhead({ start: input.workoutData.startedAt });
 		await assertSetsMatchMeasures(ctx.userId, input);
 		const startedAt = new Date(input.workoutData.startedAt ?? new Date());
 		const routineName = routineNameOf(input.workoutData);
@@ -1024,8 +1036,9 @@ export const workouts = t.router({
 				select: { routineName: true, isDeload: true, countsForProgression: true, startedAt: true }
 			});
 			if (!existing) throw new TRPCError({ code: 'NOT_FOUND', message: 'Workout not found' });
-			await assertSetsMatchMeasures(ctx.userId, input.data);
 			const startedAt = input.data.workoutData.startedAt ?? existing.startedAt;
+			assertNotTooFarAhead({ start: startedAt, end: input.endedAt });
+			await assertSetsMatchMeasures(ctx.userId, input.data);
 			const workout: Prisma.WorkoutUncheckedCreateInput = {
 				id: input.id,
 				userId: ctx.userId,
