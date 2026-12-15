@@ -2,6 +2,13 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-15: compact muscle lists on Start workout routine cards
+
+### Changed
+
+- Routine cards on **Start workout** now list their muscle groups on a single muted line until selected, then expand to
+  show the full list when picked (wrapping long custom muscle names without widening the card on a phone).
+
 ## 2026-12-15: groundwork for your records on the Profile
 
 ### Added

@@ -198,7 +198,7 @@ test('create workout with all set types', async ({ page, userData }) => {
 test('create a workout with active mesocycle', async ({ page }) => {
 	await createSplitAndMesoForTest(page);
 	await page.getByLabel('create-workout').click();
-	await expect(page.getByRole('main')).toContainText('Pull A Not done yet LatsTrapsBicepsRear delts');
+	await expect(page.getByRole('main')).toContainText('Pull A Not done yet Lats · Traps · Biceps · Rear delts');
 	await expect(page.getByRole('main')).toContainText('Legs B Not done yet');
 	await page.getByPlaceholder('Type here').click();
 	await page.getByPlaceholder('Type here').fill('100');

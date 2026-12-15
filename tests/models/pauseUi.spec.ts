@@ -158,6 +158,102 @@ test('start page: progression switch and Next appear inside the selected routine
 	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(1);
 });
 
+test('start page: routine muscles truncate on one line until selected, break unbroken custom names, and hide when empty', async ({
+	page,
+	userData
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const { caller } = await seedBlock(userData.userId);
+	const longCustom = 'superlongunbrokencustommusclegroupnamewithnospacesatallxyz';
+	const fullBodyExercises = [
+		{ name: 'FB Chest', targetMuscleGroup: 'Chest' as const },
+		{ name: 'FB Lats', targetMuscleGroup: 'Lats' as const },
+		{ name: 'FB Quads', targetMuscleGroup: 'Quads' as const },
+		{ name: 'FB Hams', targetMuscleGroup: 'Hamstrings' as const },
+		{ name: 'FB Delts', targetMuscleGroup: 'SideDelts' as const },
+		{ name: 'FB Biceps', targetMuscleGroup: 'Biceps' as const },
+		{ name: 'FB Custom', targetMuscleGroup: 'Custom' as const, customMuscleGroup: longCustom }
+	];
+	await createExercises(userData.userId, fullBodyExercises);
+	await caller.exerciseSplits.save({
+		routines: [
+			{ name: 'Full Body', weightUnit: 'KG' },
+			{ name: 'Empty Routine', weightUnit: 'KG' },
+			{ name: 'Pull A', weightUnit: 'KG' }
+		],
+		routineExercises: [
+			fullBodyExercises.map((ex, exerciseIndex) => ({
+				...rows,
+				...ex,
+				exerciseIndex,
+				sets: 3
+			})),
+			[],
+			[{ ...rows, exerciseIndex: 0, sets: 3 }]
+		]
+	});
+
+	await openStartPage(page);
+
+	const fullBodyCard = page.getByTestId('routine-option-card').filter({ hasText: 'Full Body' });
+	const emptyCard = page.getByTestId('routine-option-card').filter({ hasText: 'Empty Routine' });
+	const fullBodyMuscles = fullBodyCard.getByTestId('routine-card-muscles');
+
+	// Empty routine skips the muscle line completely
+	await expect(emptyCard.getByTestId('routine-card-muscles')).toHaveCount(0);
+
+	// Collapsed card truncates on one line while preserving exact order and labels
+	const expectedSummary =
+		'Chest · Lats · Quads · Hamstrings · Side delts · Biceps · Superlongunbrokencustommusclegroupnamewithnospacesatallxyz';
+	await expect(fullBodyMuscles).toHaveText(expectedSummary);
+	const collapsedMetrics = await fullBodyMuscles.evaluate((el) => {
+		const style = getComputedStyle(el);
+		return {
+			whiteSpace: style.whiteSpace,
+			textOverflow: style.textOverflow,
+			scrollWidth: el.scrollWidth,
+			clientWidth: el.clientWidth,
+			height: el.getBoundingClientRect().height
+		};
+	});
+	expect(collapsedMetrics.whiteSpace).toBe('nowrap');
+	expect(collapsedMetrics.textOverflow).toBe('ellipsis');
+	expect(collapsedMetrics.scrollWidth).toBeGreaterThan(collapsedMetrics.clientWidth);
+	const noHorizontalOverflow = () =>
+		page.evaluate(() => {
+			const main = document.querySelector('main')!;
+			return document.documentElement.scrollWidth <= window.innerWidth && main.scrollWidth <= main.clientWidth;
+		});
+	expect(await noHorizontalOverflow()).toBe(true);
+	expect((await fullBodyCard.boundingBox())!.width).toBeLessThanOrEqual(390);
+
+	// Selecting expands to show the full list and breaks unbroken custom names without widening the card
+	await pickRoutine(page, 'Full Body');
+	const selectedMetrics = await fullBodyMuscles.evaluate((el) => {
+		const style = getComputedStyle(el);
+		return {
+			whiteSpace: style.whiteSpace,
+			overflowWrap: style.overflowWrap,
+			height: el.getBoundingClientRect().height
+		};
+	});
+	expect(selectedMetrics.whiteSpace).toBe('normal');
+	expect(selectedMetrics.overflowWrap).toBe('anywhere');
+	expect(selectedMetrics.height).toBeGreaterThan(collapsedMetrics.height);
+	expect(await noHorizontalOverflow()).toBe(true);
+	expect((await fullBodyCard.boundingBox())!.width).toBeLessThanOrEqual(390);
+
+	// Switching to another routine collapses Full Body back to one truncated line
+	await pickRoutine(page, 'Pull A');
+	const recollapsedMetrics = await fullBodyMuscles.evaluate((el) => ({
+		whiteSpace: getComputedStyle(el).whiteSpace,
+		scrollWidth: el.scrollWidth,
+		clientWidth: el.clientWidth
+	}));
+	expect(recollapsedMetrics.whiteSpace).toBe('nowrap');
+	expect(recollapsedMetrics.scrollWidth).toBeGreaterThan(recollapsedMetrics.clientWidth);
+});
+
 test('start page, no block at all: the switch is there for a blank workout, and a workout switched off is saved as not counting', async ({
 	page,
 	userData
