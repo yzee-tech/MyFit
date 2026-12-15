@@ -1647,6 +1647,29 @@ test('editing a past workout: a time more than an hour ahead is refused on Save,
 	await page.getByLabel('Date', { exact: true }).fill(iso(workout.startedAt));
 	await page.getByLabel('Date', { exact: true }).blur();
 	await expect(page.getByTestId('workout-in-future')).toHaveCount(0);
+	// The refusal is now the last save's, not this draft's: said so, not shown as if it still applied
+	await expect(page.getByTestId('times-to-fix')).toHaveText(/^Last save's error: /);
+
+	// Saved again with the date ahead, and fixed while that Save is still on its way: the refusal that comes back is
+	// for the times that were sent, so it is the last save's error, not a problem with the corrected draft
+	await page.getByLabel('Date', { exact: true }).fill(iso(new Date(Date.now() + 2 * 86400000)));
+	await page.getByLabel('Date', { exact: true }).blur();
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(/workouts\.editById/, async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await page.getByLabel('Date', { exact: true }).fill(iso(workout.startedAt));
+	await page.getByLabel('Date', { exact: true }).blur();
+	const refusal = page.waitForResponse(/workouts\.editById/);
+	release();
+	expect((await refusal).status()).toBe(422);
+	// Its answer is in: the Save button is back, and the refusal is shown as the last save's, for the times it was about
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+	await expect(page.getByTestId('times-to-fix')).toHaveText(/^Last save's error: /);
+	await page.unroute(/workouts\.editById/);
 	await saveWorkout(page);
 	const saved = await prisma.workout.findUniqueOrThrow({ where: { id: workout.id } });
 	expect(iso(saved.startedAt)).toBe(iso(workout.startedAt));
@@ -1686,10 +1709,64 @@ test('a new workout refused for a start more than an hour ahead keeps its length
 	// Before Save, the summary shows the length Save will store: up to the last ticked set
 	await page.getByRole('button', { name: 'Done' }).click();
 	await expect(page.getByTestId('edit-workout-summary')).toContainText('45 min');
+	// The note is there whatever the phone's clock says: Save goes by the server's
+	await expect(page.getByTestId('tracked-duration-note')).toContainText(
+		"Save uses the server's clock, so the saved duration may be shorter. If the start is still ahead of the server's clock, it saves as 0 minutes."
+	);
 	await saveWorkout(page);
 	const start = new Date(await page.evaluate((day) => new Date(`${day}T18:00`).toISOString(), yesterday));
 	const saved = await prisma.workout.findFirstOrThrow({ where: { userId: userData.userId, startedAt: start } });
 	expect(Math.abs(saved.endedAt.getTime() - saved.startedAt.getTime() - 45 * 60000)).toBeLessThan(60000);
+});
+
+test('a fixed start whose tracked end is still ahead: the preview says Save can shorten it, and Save stores what it said', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, ['Barbell rows']);
+	// Stamped by a phone clock 3 hours fast, the only set ticked 45 minutes in
+	await page.clock.install({ time: new Date(Date.now() + 3 * 3600000) });
+	await page.goto('/workouts');
+	await page.getByLabel('create-workout').click();
+	await page.getByPlaceholder('Type here').fill('80');
+	await page.getByRole('button', { name: 'Next' }).click();
+	await quickAdd(page, ['Barbell rows']);
+	await page.locator('[id="Barbell\\ rows-set-1-load"]').fill('40');
+	await page.locator('[id="Barbell\\ rows-set-1-reps"]').fill('10');
+	await page.locator('[id="Barbell\\ rows-set-1-RIR"]').fill('2');
+	await page.clock.fastForward('45:00');
+	await page.getByTestId('Barbell rows-set-1-action').click();
+	await page.getByRole('button', { name: 'Next' }).click();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('times-to-fix')).toContainText('start time');
+
+	// The phone's clock is put right, and the start moved to 15 minutes ago: 45 minutes from then ends after now
+	await page.clock.setSystemTime(new Date());
+	const fifteenAgo = await page.evaluate(() => {
+		const date = new Date(Date.now() - 15 * 60000);
+		const pad = (value: number) => String(value).padStart(2, '0');
+		return {
+			day: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+			time: `${pad(date.getHours())}:${pad(date.getMinutes())}`
+		};
+	});
+	await page.getByLabel('Date', { exact: true }).fill(fifteenAgo.day);
+	await page.getByLabel('Date', { exact: true }).blur();
+	await page.getByLabel('Start time').fill(fifteenAgo.time);
+	await page.getByLabel('Start time').blur();
+	await page.getByRole('button', { name: 'Done' }).click();
+	await expect(page.getByTestId('edit-workout-summary')).toContainText('Tracked duration 45 min');
+	await expect(page.getByTestId('tracked-duration-note')).toContainText(
+		"Save uses the server's clock, so the saved duration may be shorter. If the start is still ahead of the server's clock, it saves as 0 minutes."
+	);
+
+	// Save ends it at the server's now: about the 15 minutes the note said, not the 45 tracked
+	await saveWorkout(page);
+	const start = new Date(await page.evaluate(({ day, time }) => new Date(`${day}T${time}`).toISOString(), fifteenAgo));
+	const saved = await prisma.workout.findFirstOrThrow({ where: { userId: userData.userId, startedAt: start } });
+	const minutes = (saved.endedAt.getTime() - saved.startedAt.getTime()) / 60000;
+	expect(minutes).toBeGreaterThan(13);
+	expect(minutes).toBeLessThan(18);
 });
 
 test('editing a past workout: a length-only edit, or the same start time typed again, keeps the start instant to the millisecond', async ({

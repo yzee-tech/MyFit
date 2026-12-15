@@ -87,7 +87,15 @@
 		fixOpen = false;
 		fixing = null;
 		const result = await workoutOutbox.fixTimes(opened, start, end);
-		if (result === 'gone') {
+		if (result === 'sent') {
+			toast.success('Workout sent');
+		} else if (result === 'queued') {
+			toast.info('Saved on this phone. Not sent yet.');
+		} else if (result === 'unconfirmed') {
+			toast.error(
+				"Couldn't confirm this workout was sent, and it's no longer waiting on this phone (discarded in another tab, or signed out). Check your Workouts list."
+			);
+		} else if (result === 'gone') {
 			toast.error(
 				'This workout is no longer waiting on this phone (sent or discarded, maybe in another tab). Nothing was changed.'
 			);

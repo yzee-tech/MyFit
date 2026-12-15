@@ -81,11 +81,17 @@
 			<div class="flex min-w-0 grow flex-col text-sm">
 				<span class="font-medium" data-testid="edit-workout-summary">
 					{details.startedAt.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}
-					· {timeOf(details.startedAt)}–{timeOf(details.endedAt)} · {formatWorkoutLength(
-						details.startedAt,
-						details.endedAt
-					)}
+					· {timeOf(details.startedAt)}–{timeOf(details.endedAt)} ·
+					{#if !pastWorkout}Tracked duration{/if}
+					{formatWorkoutLength(details.startedAt, details.endedAt)}
 				</span>
+				{#if !pastWorkout}
+					<!-- Save goes by the server's clock, not this phone's: told as a rule, never worked out from this clock -->
+					<span class="text-xs text-muted-foreground" data-testid="tracked-duration-note">
+						Save uses the server's clock, so the saved duration may be shorter. If the start is still ahead of the
+						server's clock, it saves as 0 minutes.
+					</span>
+				{/if}
 				<span class="text-muted-foreground">
 					Bodyweight {details.bodyweight ?? '–'}
 					{unitLabel(homeUnit)}

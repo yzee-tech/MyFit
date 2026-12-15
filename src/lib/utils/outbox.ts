@@ -190,10 +190,18 @@ export async function runOutbox(options: {
 	now?: () => number;
 	/** Called with the waiting list after each step, so a screen can follow */
 	onChange?: (entries: OutboxEntry[]) => void;
-}): Promise<{ entries: OutboxEntry[]; sent: number; stoppedForSignIn: boolean; storageFailed: boolean }> {
+}): Promise<{
+	entries: OutboxEntry[];
+	sent: number;
+	/** The workouts the server acknowledged (saved, or already saved from an earlier send), by their id */
+	sentIds: string[];
+	stoppedForSignIn: boolean;
+	storageFailed: boolean;
+}> {
 	const now = options.now ?? Date.now;
 	let { entries } = readOutbox(options.storage, now());
 	let sent = 0;
+	const sentIds: string[] = [];
 	let stoppedForSignIn = false;
 	let storageFailed = false;
 	const mine = entries.filter((entry) => entry.userId === options.userId).sort(byStartedAt);
@@ -210,6 +218,7 @@ export async function runOutbox(options: {
 		if (result.ok) {
 			entries = entries.filter((candidate) => candidate.clientId !== entry.clientId);
 			sent += 1;
+			sentIds.push(entry.clientId);
 		} else {
 			const failure = classifyFailure(result.error);
 			entries = entries.map((candidate) =>
@@ -234,7 +243,7 @@ export async function runOutbox(options: {
 		options.onChange?.(entries);
 		if (stoppedForSignIn) break;
 	}
-	return { entries, sent, stoppedForSignIn, storageFailed };
+	return { entries, sent, sentIds, stoppedForSignIn, storageFailed };
 }
 
 /** The stored list with just this one entry's step applied (removed if sent, else updated in place): other tabs' changes stay */
