@@ -28,3 +28,14 @@ export function timeTooFarAhead(
 export function futureTimeRefusal(which: WorkoutTime): string {
 	return `This workout's ${which} time is more than an hour from now. Check its date and time, and your phone's clock, then try again.`;
 }
+
+/**
+ * The cause of the server's refusal, so the phone can tell it from any other 422: the error formatter ($lib/trpc/t)
+ * puts `which` in the answer as `futureTime`, and only then is the date and time offered to fix
+ */
+export class FutureTimeError extends Error {
+	constructor(readonly which: WorkoutTime) {
+		super(futureTimeRefusal(which));
+		this.name = 'FutureTimeError';
+	}
+}

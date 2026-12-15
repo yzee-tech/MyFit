@@ -12,7 +12,8 @@ What changed in MyFit, newest first.
 - When **Save** is refused for this, the message says which time to fix, and the date and start time open right there
   to correct before you save again. The date panel now says so as soon as you pick such a time.
 - A workout saved with no connection and later refused for its time stays on your phone with the reason, and a new
-  **Fix date and time** button lets you correct it and send it again. **Retry** alone would send the same time.
+  **Fix date and time** button lets you correct it and send it again. Its length stays exactly as it was unless you
+  change it. **Retry** alone would send the same time.
 
 ## 2026-12-15: a steadier automated check of the New exercise form
 

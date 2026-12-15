@@ -128,7 +128,7 @@ export type FailureKind = 'waiting' | 'signIn' | 'refused';
 /**
  * What a failed send means, from what the browser got: no answer, a 5xx or a timeout means try again
  * later (the id makes that safe); 401 means signed out; any other answer is a refusal. A zod refusal
- * after an app update is told as such, and a time too far ahead (422) as one to fix
+ * after an app update is told as such, and a time too far ahead (marked futureTime) as one to fix
  */
 export function classifyFailure(error: unknown): { kind: FailureKind; reason: string; fixTimes?: true } {
 	const e = error as {
@@ -152,8 +152,10 @@ export function classifyFailure(error: unknown): { kind: FailureKind; reason: st
 	) {
 		return { kind: 'waiting', reason: 'The server had a problem' };
 	}
-	// A start or end too far ahead (a phone clock set wrong): the server says which, and it can be fixed on the phone
-	if (code === 'UNPROCESSABLE_CONTENT' || status === 422) {
+	// A start or end too far ahead (a phone clock set wrong): the server marks this refusal (futureTime) and says which
+	// time; it can be fixed on the phone. Any other 422 is a plain refusal
+	const futureTime = (data as { futureTime?: string | null } | undefined)?.futureTime;
+	if (futureTime) {
 		return {
 			kind: 'refused',
 			reason: e?.shape?.message || e?.message || 'The workout is dated in the future',

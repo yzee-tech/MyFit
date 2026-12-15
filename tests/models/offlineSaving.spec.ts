@@ -328,7 +328,9 @@ test('a waiting workout refused for a time in the future: Fix date and time corr
 	const ahead = waitingEntry(userData.userId);
 	const start = new Date(Date.now() + 3 * 3600000);
 	(ahead.request.workoutData as Record<string, unknown>).startedAt = start.toISOString();
-	(ahead.request.workoutData as Record<string, unknown>).endedAt = new Date(start.getTime() + 45 * 60000).toISOString();
+	// 45 minutes 30 seconds long: fixing only its date and time must keep that to the second
+	const length = 45 * 60000 + 30000;
+	(ahead.request.workoutData as Record<string, unknown>).endedAt = new Date(start.getTime() + length).toISOString();
 	await seedOutbox(page, [ahead]);
 	await page.goto('/workouts');
 
@@ -347,14 +349,14 @@ test('a waiting workout refused for a time in the future: Fix date and time corr
 	await dialog.getByLabel('Start time').fill('18:00');
 	await dialog.getByRole('button', { name: 'Save and send' }).click();
 
-	// Sent with the new time; the same workout (its id), length and sets
+	// Sent with the new time; the same workout (its id), exact length and sets
 	await expect(card).toHaveCount(0);
 	expect(await outboxOf(page)).toHaveLength(0);
 	const saved = await savedWorkouts(userData.userId);
 	expect(saved.map((workout) => workout.id)).toEqual([ahead.clientId]);
 	const expectedStart = await page.evaluate((day) => new Date(`${day}T18:00`).getTime(), yesterday);
 	expect(saved[0].startedAt.getTime()).toBe(expectedStart);
-	expect(saved[0].endedAt.getTime() - saved[0].startedAt.getTime()).toBe(45 * 60000);
+	expect(saved[0].endedAt.getTime() - saved[0].startedAt.getTime()).toBe(length);
 	expect(await prisma.workoutExerciseSet.count({ where: { workoutExercise: { workoutId: ahead.clientId } } })).toBe(1);
 });
 

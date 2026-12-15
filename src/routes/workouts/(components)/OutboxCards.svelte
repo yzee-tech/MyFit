@@ -36,15 +36,25 @@
 	}
 
 	// Fix date and time: the workout's local date, start time and length, prefilled with what it was stamped with
+	const MAX_MINUTES = 600;
 	let fixing: OutboxEntry | null = $state(null);
 	let fixOpen = $state(false);
 	let fixDate = $state('');
 	let fixTime = $state('');
 	let fixMinutes = $state(0);
+	// What it was stamped with, to the millisecond: a field left as it was keeps its exact value
+	type FixOriginal = { start: Date; end: Date; date: string; time: string };
+	let fixOriginal = $state<FixOriginal | null>(null);
+	let lengthEdited = $state(false);
 	const pad = (value: number) => String(value).padStart(2, '0');
-	let fixStart = $derived(new Date(`${fixDate}T${fixTime}`));
+	let fixStart = $derived(
+		fixOriginal && fixDate === fixOriginal.date && fixTime === fixOriginal.time
+			? fixOriginal.start
+			: new Date(`${fixDate}T${fixTime}`)
+	);
 	// On this phone's clock, which may be the wrong one: a hint, the server decides
 	let fixStillAhead = $derived(tooFarAhead(fixStart));
+	let fixTooLong = $derived(lengthEdited && Number(fixMinutes) > MAX_MINUTES);
 
 	function askFix(entry: OutboxEntry) {
 		const start = new Date(entry.request.workoutData.startedAt ?? entry.queuedAt);
@@ -52,20 +62,27 @@
 		fixDate = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
 		fixTime = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
 		fixMinutes = workoutMinutes(start, end);
+		fixOriginal = { start, end, date: fixDate, time: fixTime };
+		lengthEdited = false;
 		fixing = entry;
 		fixOpen = true;
 	}
 
 	async function saveFix() {
-		if (!fixing) return;
-		const minutes = Math.round(Number(fixMinutes));
-		if (Number.isNaN(fixStart.getTime()) || !Number.isFinite(minutes) || minutes < 0) {
+		if (!fixing || !fixOriginal) return;
+		const start = fixStart;
+		const minutes = Number(fixMinutes);
+		if (Number.isNaN(start.getTime()) || (lengthEdited && (!Number.isFinite(minutes) || minutes < 0))) {
 			toast.error('Enter a date, a start time and a length');
 			return;
 		}
+		// Said in the dialog: never cut short without a word
+		if (fixTooLong) return;
+		// The length left as it was keeps its exact time, seconds included: the end moves with the start
+		const end = lengthEdited
+			? new Date(start.getTime() + Math.round(minutes) * 60000)
+			: new Date(fixOriginal.end.getTime() + (start.getTime() - fixOriginal.start.getTime()));
 		const clientId = fixing.clientId;
-		const start = fixStart;
-		const end = new Date(start.getTime() + Math.min(minutes, 600) * 60000);
 		fixOpen = false;
 		fixing = null;
 		if (!(await workoutOutbox.fixTimes(clientId, start, end))) toast.error("Couldn't change it on this phone");
@@ -189,8 +206,21 @@
 		<Label for="outbox-fix-time">Start time</Label>
 		<Input id="outbox-fix-time" required type="time" bind:value={fixTime} />
 		<Label for="outbox-fix-minutes">Length (min)</Label>
-		<Input id="outbox-fix-minutes" max={600} min={0} step={1} type="number" bind:value={fixMinutes} />
+		<Input
+			id="outbox-fix-minutes"
+			max={MAX_MINUTES}
+			min={0}
+			oninput={() => (lengthEdited = true)}
+			step={1}
+			type="number"
+			bind:value={fixMinutes}
+		/>
 	</div>
+	{#if fixTooLong}
+		<p class="text-sm text-destructive" data-testid="outbox-fix-too-long">
+			A workout can be at most {MAX_MINUTES} minutes (10 hours) long.
+		</p>
+	{/if}
 	{#if fixStillAhead}
 		<p class="text-sm text-destructive" data-testid="outbox-fix-ahead">
 			The start time is more than an hour from now. Pick a time that has already passed.

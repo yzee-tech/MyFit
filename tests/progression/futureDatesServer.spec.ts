@@ -31,9 +31,9 @@ async function newPerson() {
 }
 
 /** A workout of one set of rows */
-function request(startedAt: Date, extra: Record<string, unknown> = {}) {
+function request(startedAt: Date, extra: Record<string, unknown> = {}, workoutData: Record<string, unknown> = {}) {
 	return {
-		workoutData: { userBodyweight: 80, routineName: 'Pull A', startedAt },
+		workoutData: { userBodyweight: 80, routineName: 'Pull A', startedAt, ...workoutData },
 		workoutExercises: [{ ...rows, exerciseIndex: 0 }],
 		workoutExercisesSets: [[{ setIndex: 0, reps: 12, load: 42.5, RIR: 2, skipped: false }]],
 		workoutExercisesMiniSets: [[[]]],
@@ -43,17 +43,30 @@ function request(startedAt: Date, extra: Record<string, unknown> = {}) {
 
 test('a start up to an hour ahead is saved; further ahead is refused, naming the start, after the duplicate check', async () => {
 	const { userId, caller } = await newPerson();
-	// A phone clock a little fast: saved
-	await caller.workouts.create(request(new Date(Date.now() + 59 * MINUTE)));
-	expect(await prisma.workout.count({ where: { userId } })).toBe(1);
+	// A phone clock a little fast: saved at the start it gives, and, the server's clock being earlier, ending there
+	// too (never before it), whether its last set was later or it has none
+	const ahead = new Date(Date.now() + 59 * MINUTE);
+	const withEnd = createId();
+	await caller.workouts.create(
+		request(ahead, { clientId: withEnd }, { endedAt: new Date(ahead.getTime() + 45 * MINUTE) })
+	);
+	const noEnd = createId();
+	await caller.workouts.create(request(ahead, { clientId: noEnd }));
+	for (const id of [withEnd, noEnd]) {
+		const saved = await prisma.workout.findUniqueOrThrow({ where: { id } });
+		expect(saved.startedAt).toEqual(ahead);
+		expect(saved.endedAt).toEqual(ahead);
+	}
+	expect(await prisma.workout.count({ where: { userId } })).toBe(2);
 
 	// More than an hour ahead: refused, with its own code, and nothing saved
 	const refused = caller.workouts.create(request(new Date(Date.now() + 61 * MINUTE), { clientId: createId() }));
 	await expect(refused).rejects.toMatchObject({
 		code: 'UNPROCESSABLE_CONTENT',
-		message: expect.stringContaining('start time')
+		message: expect.stringContaining('start time'),
+		cause: { which: 'start' }
 	});
-	expect(await prisma.workout.count({ where: { userId } })).toBe(1);
+	expect(await prisma.workout.count({ where: { userId } })).toBe(2);
 
 	// A workout already saved and sent again (its answer was lost) is still "already saved", whatever its time says
 	const clientId = createId();
@@ -61,9 +74,16 @@ test('a start up to an hour ahead is saved; further ahead is refused, naming the
 	const again = await caller.workouts.create(request(new Date(Date.now() + 5 * HOUR), { clientId }));
 	expect(again).toMatchObject({ workoutId: clientId, alreadySaved: true });
 
-	// The phone's outbox reads the refusal as a date to fix, not as an app too old for the server
-	const asSent = { shape: { message: 'x', data: { code: 'UNPROCESSABLE_CONTENT', httpStatus: 422 } } };
+	// The phone's outbox reads this refusal (its own marker) as a time to fix; another 422, or an app too old for the
+	// server, is a plain refusal with its own words
+	const asSent = {
+		shape: { message: 'x', data: { code: 'UNPROCESSABLE_CONTENT', httpStatus: 422, futureTime: 'start' } }
+	};
 	expect(classifyFailure(asSent)).toEqual({ kind: 'refused', reason: 'x', fixTimes: true });
+	const otherUnprocessable = {
+		shape: { message: 'y', data: { code: 'UNPROCESSABLE_CONTENT', httpStatus: 422, futureTime: null } }
+	};
+	expect(classifyFailure(otherUnprocessable)).toEqual({ kind: 'refused', reason: 'y' });
 	const tooOld = { shape: { message: 'x', data: { code: 'BAD_REQUEST', httpStatus: 400 } } };
 	expect(classifyFailure(tooOld).fixTimes).toBeUndefined();
 });

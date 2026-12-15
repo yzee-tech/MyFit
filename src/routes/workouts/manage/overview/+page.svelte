@@ -147,7 +147,7 @@
 			await goto('/workouts');
 		} catch (error) {
 			// Nothing is lost: the workout stays here to save again
-			if (error instanceof TRPCClientError && error.data?.code === 'UNPROCESSABLE_CONTENT') timesToFix = error.message;
+			if (error instanceof TRPCClientError && error.data?.futureTime) timesToFix = error.message;
 			toast.error(
 				// The server's own words when it answered; a request that never got there has none worth showing
 				error instanceof TRPCClientError && error.shape
