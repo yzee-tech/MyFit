@@ -88,7 +88,7 @@
 						<!-- Before "finished": a block past its planned weeks can still be paused -->
 						Week {weekNumber} - paused · {block.routines.length} routines
 					{:else if weekNumber > block.totalWeeks}
-						Past its planned weeks, all {block.totalWeeks} weeks done
+						Block past its planned schedule, all {block.totalWeeks} weeks completed
 					{:else}
 						Week {weekNumber} of {block.totalWeeks} · {block.routines.length} routines
 					{/if}

@@ -326,7 +326,7 @@
 	}
 </script>
 
-<H3>Start</H3>
+<H3>Start workout</H3>
 
 {#if shouldShowQuote}
 	<Quotes mode="PRE_WORKOUT" class="mb-1" />
@@ -336,12 +336,103 @@
 	<Skeleton class="mb-1 h-14 w-full rounded-lg border border-opacity-0" />
 	<Skeleton class="mb-1 h-[96px] w-full" />
 	<Skeleton class="h-[166px] w-full" />
-	<Skeleton class="mt-auto h-10 w-full" />
 {:else}
+	{#snippet inlineStartControls(showGymControls: boolean)}
+		{#if showGymControls}
+			<div class="mx-4 border-t"></div>
+			<div class="flex flex-col gap-3.5 px-4 pt-3.5">
+				<div class="flex items-center justify-between gap-4">
+					<span class="text-sm font-medium" id="session-unit-label">This gym uses</span>
+					<ToggleGroup.Root
+						aria-labelledby="session-unit-label"
+						class="gap-0 overflow-hidden rounded-md border"
+						onValueChange={(value) => {
+							if (value === 'KG' || value === 'LB') sessionWeightUnit = value;
+						}}
+						type="single"
+						value={sessionWeightUnit}
+					>
+						<ToggleGroup.Item
+							aria-label="Kilograms"
+							class="h-8 rounded-none px-3.5 text-muted-foreground data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+							value="KG">kg</ToggleGroup.Item
+						>
+						<ToggleGroup.Item
+							aria-label="Pounds"
+							class="h-8 rounded-none border-l px-3.5 text-muted-foreground data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+							value="LB">lb</ToggleGroup.Item
+						>
+					</ToggleGroup.Root>
+				</div>
+				<div class="flex flex-col gap-1.5">
+					<span class="text-sm font-medium">Weights here</span>
+					{#key sessionWeightUnit}
+						<Select.Root
+							onSelectedChange={(v) => (sessionWeightSetId = v?.value || null)}
+							selected={sessionWeightSet
+								? { value: sessionWeightSet.id, label: sessionWeightSet.name }
+								: { value: '', label: 'Standard steps' }}
+						>
+							<Select.Trigger aria-label="Weights here" class="w-full">
+								<Select.Value placeholder="Standard steps" />
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Item label="Standard steps" value="" />
+								{#each sessionWeightSetOptions as weightSet (weightSet.id)}
+									<Select.Item label={weightSet.name} value={weightSet.id} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/key}
+				</div>
+			</div>
+		{/if}
+		<div class={cn('flex flex-col gap-3 px-4 pb-4', showGymControls ? 'pt-3.5' : 'pt-1')}>
+			<div class="flex items-center justify-between gap-4">
+				<div class="flex flex-col gap-1">
+					<Label for="counts-for-progression">Counts toward progression</Label>
+					<p class="text-sm text-muted-foreground" data-testid="counts-for-progression-help">
+						{#if countsForProgression}
+							Workout used to calculate weights and reps progression.
+						{:else}
+							Workout saved in history, but not used to calculate weights and reps progression.
+							{#if blockPaused}Off since mesocycle is paused.{/if}
+						{/if}
+					</p>
+				</div>
+				<Switch
+					id="counts-for-progression"
+					name="counts-for-progression"
+					bind:checked={countsForProgression}
+					on:click={() => (countsChosen = true)}
+				/>
+			</div>
+			<div class="flex flex-col gap-1.5">
+				<Button class="w-full" type="submit" form="user-bodyweight-form" disabled={!canStart || $navigating !== null}>
+					{#if $navigating}
+						<LoaderCircle class="animate-spin" />
+					{:else if inProgress && sameAsInProgress}
+						Continue workout
+					{:else}
+						Next
+					{/if}
+				</Button>
+				{#if userBodyweight === null}
+					<label
+						class="cursor-pointer text-center text-xs text-muted-foreground"
+						data-testid="bodyweight-required-hint"
+						for="user-bodyweight"
+					>
+						Add your bodyweight to continue
+					</label>
+				{/if}
+			</div>
+		</div>
+	{/snippet}
 	{#if activeBlock && blockFinished && workoutRunes.editingWorkoutId === null}
 		<Card.Root class="mb-1">
 			<Card.Header>
-				<Card.Title>Past its planned weeks</Card.Title>
+				<Card.Title>Block past its planned schedule</Card.Title>
 				<Card.Description>
 					All {activeBlock.totalWeeks} weeks of {activeBlock.mesocycle.name} are done{blockPaused
 						? ', and it is paused'
@@ -385,6 +476,7 @@
 		id="user-bodyweight-form"
 		onsubmit={(e) => {
 			e.preventDefault();
+			if (!canStart || $navigating !== null) return;
 			startWorkout();
 		}}
 	>
@@ -436,120 +528,80 @@
 			</p>
 		{/if}
 		<div class="mb-1 flex flex-col gap-1" role="radiogroup" aria-label="Routine">
-			{#each routines as routine (routine.name)}
-				{@const selected = useRoutine && routine.name === selectedRoutineName}
+			<div
+				class={cn('flex flex-col rounded-lg border border-dashed bg-card transition-colors', {
+					'border-solid border-primary ring-1 ring-primary': !useRoutine
+				})}
+				data-testid="routine-card-blank"
+			>
 				<button
-					class={cn('flex flex-col gap-2 rounded-lg border bg-card p-4 text-left transition-colors', {
-						'border-primary ring-1 ring-primary': selected
+					class={cn('flex w-full flex-col gap-1 p-4 text-left', {
+						'pb-3': !useRoutine
 					})}
-					aria-checked={selected}
+					aria-checked={!useRoutine}
 					onclick={() => {
-						selectedRoutineName = routine.name;
-						useRoutine = true;
+						useRoutine = false;
+						selectedRoutineName = null;
 					}}
 					role="radio"
 					type="button"
 				>
-					<div class="flex w-full items-baseline justify-between gap-2">
-						<span class="font-semibold">{routine.name}</span>
-						<span class="shrink-0 text-xs text-muted-foreground">{formatLastDone(routine.lastDoneAt)}</span>
-					</div>
-					<div class="flex flex-wrap gap-1">
-						{#each getMuscleGroups(routine) as muscleGroup}
-							<Badge variant="secondary">{convertCamelCaseToNormal(muscleGroup)}</Badge>
-						{/each}
-					</div>
+					<span class="font-semibold">Blank workout</span>
+					<span class="text-sm text-muted-foreground">Pick exercises as you go, e.g. with a trainer</span>
 				</button>
+				{#if !useRoutine}
+					{@render inlineStartControls(true)}
+				{/if}
+			</div>
+			{#each routines as routine (routine.name)}
+				{@const selected = useRoutine && routine.name === selectedRoutineName}
+				<div
+					class={cn('flex flex-col rounded-lg border bg-card transition-colors', {
+						'border-primary ring-1 ring-primary': selected
+					})}
+					data-testid="routine-option-card"
+				>
+					<button
+						class={cn('flex w-full flex-col gap-2 p-4 text-left', {
+							'pb-3': selected
+						})}
+						aria-checked={selected}
+						onclick={() => {
+							selectedRoutineName = routine.name;
+							useRoutine = true;
+						}}
+						role="radio"
+						type="button"
+					>
+						<div class="flex w-full items-baseline justify-between gap-2">
+							<span class="font-semibold">{routine.name}</span>
+							<span class="shrink-0 text-xs text-muted-foreground">{formatLastDone(routine.lastDoneAt)}</span>
+						</div>
+						<div class="flex flex-wrap gap-1">
+							{#each getMuscleGroups(routine) as muscleGroup}
+								<Badge variant="secondary">{convertCamelCaseToNormal(muscleGroup)}</Badge>
+							{/each}
+						</div>
+					</button>
+					{#if selected}
+						{@render inlineStartControls(routine.weightUnit === 'ASK')}
+					{/if}
+				</div>
 			{/each}
-			<button
-				class={cn('flex flex-col gap-1 rounded-lg border border-dashed bg-card p-4 text-left transition-colors', {
-					'border-solid border-primary ring-1 ring-primary': !useRoutine
-				})}
-				aria-checked={!useRoutine}
-				onclick={() => {
-					useRoutine = false;
-					selectedRoutineName = null;
-				}}
-				role="radio"
-				type="button"
-			>
+		</div>
+	{/if}
+	{#if workoutRunes.editingWorkoutId === null && activeBlock === undefined && routines.length === 0}
+		<div
+			class="mb-1 flex flex-col rounded-lg border border-primary bg-card ring-1 ring-primary"
+			data-testid="routine-card-blank"
+		>
+			<div class="flex flex-col gap-1 px-4 pb-3 pt-4">
 				<span class="font-semibold">Blank workout</span>
 				<span class="text-sm text-muted-foreground">Pick exercises as you go, e.g. with a trainer</span>
-			</button>
-		</div>
-	{/if}
-	{#if workoutRunes.editingWorkoutId === null && (!useRoutine || selectedRoutine?.weightUnit === 'ASK')}
-		<div class="mb-1 flex items-center justify-between gap-4 rounded-lg border bg-card p-4">
-			<span class="text-sm font-medium" id="session-unit-label">This gym uses</span>
-			<ToggleGroup.Root
-				aria-labelledby="session-unit-label"
-				onValueChange={(value) => {
-					if (value === 'KG' || value === 'LB') sessionWeightUnit = value;
-				}}
-				type="single"
-				value={sessionWeightUnit}
-				variant="outline"
-			>
-				<ToggleGroup.Item aria-label="Kilograms" value="KG">kg</ToggleGroup.Item>
-				<ToggleGroup.Item aria-label="Pounds" value="LB">lb</ToggleGroup.Item>
-			</ToggleGroup.Root>
-		</div>
-		{#if sessionWeightSetOptions.length > 0}
-			<div class="mb-1 flex items-center justify-between gap-4 rounded-lg border bg-card p-4">
-				<span class="text-sm font-medium">Weights here</span>
-				{#key sessionWeightUnit}
-					<Select.Root
-						onSelectedChange={(v) => (sessionWeightSetId = v?.value || null)}
-						selected={sessionWeightSet
-							? { value: sessionWeightSet.id, label: sessionWeightSet.name }
-							: { value: '', label: 'Standard steps' }}
-					>
-						<Select.Trigger aria-label="Weights here" class="w-48">
-							<Select.Value placeholder="Standard steps" />
-						</Select.Trigger>
-						<Select.Content>
-							<Select.Item label="Standard steps" value="" />
-							{#each sessionWeightSetOptions as weightSet (weightSet.id)}
-								<Select.Item label={weightSet.name} value={weightSet.id} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				{/key}
 			</div>
-		{/if}
-	{/if}
-	{#if workoutRunes.editingWorkoutId === null}
-		<div class="mb-1 flex items-center justify-between gap-4 rounded-lg border bg-card p-4">
-			<div class="flex flex-col gap-1">
-				<Label for="counts-for-progression">Counts toward progression</Label>
-				<p class="text-sm text-muted-foreground" data-testid="counts-for-progression-help">
-					{#if countsForProgression}
-						Workout used to calculate weights and reps progression.
-					{:else}
-						Workout saved in history, but not used to calculate weights and reps progression.
-						{#if blockPaused}Off since mesocycle is paused.{/if}
-					{/if}
-				</p>
-			</div>
-			<Switch
-				id="counts-for-progression"
-				name="counts-for-progression"
-				bind:checked={countsForProgression}
-				on:click={() => (countsChosen = true)}
-			/>
+			{@render inlineStartControls(true)}
 		</div>
 	{/if}
-	<Button class="mt-auto" type="submit" form="user-bodyweight-form" disabled={!canStart || $navigating !== null}>
-		{#if $navigating}
-			<LoaderCircle class="animate-spin" />
-		{:else if useRoutine && selectedRoutine === undefined && workoutRunes.editingWorkoutId === null}
-			Pick a routine
-		{:else if inProgress && sameAsInProgress}
-			Continue workout
-		{:else}
-			Next
-		{/if}
-	</Button>
 {/if}
 
 <ResponsiveDialog title="Switch to {switchToName}?" bind:open={switchRoutineDialogOpen}>

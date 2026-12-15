@@ -320,7 +320,7 @@ test('finish a block once its weeks are over', async ({ page, userData }) => {
 		data: { startDate: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) }
 	});
 	await page.reload();
-	await expect(page.getByRole('main')).toContainText('Past its planned weeks');
+	await expect(page.getByRole('main')).toContainText('Block past its planned schedule');
 	await page.getByRole('button', { name: 'Finish block' }).click();
 	await page.waitForURL(/\/mesocycles\/[a-zA-Z0-9]+(\?completion)/);
 });

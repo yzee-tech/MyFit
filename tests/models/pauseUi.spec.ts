@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { createCaller } from '../../src/lib/trpc/router';
 import { createExercises, pickRoutine, quickAdd, saveWorkout } from './commonFunctions';
 import { mesocycleDefaults, pullRows as rows, savePullRoutine } from '../support/blocks';
+import { holdFirstResponse } from '../support/holdFirstResponse';
 
 const prisma = new PrismaClient();
 const DAY = 24 * 60 * 60 * 1000;
@@ -80,6 +81,81 @@ test('start page: the switch shows for a routine in an active block and for a bl
 	await expect(page.getByTestId('counts-for-progression-help')).toHaveText(HELP_OFF);
 	await switchOf(page).click();
 	await expect(page.getByTestId('counts-for-progression-help')).toHaveText(HELP_ON);
+});
+
+test('start page: progression switch and Next appear inside the selected routine card only and move when selection changes', async ({
+	page,
+	userData
+}) => {
+	const { caller } = await seedBlock(userData.userId);
+	await caller.exerciseSplits.save({
+		routines: [
+			{ name: 'Pull A', weightUnit: 'KG' },
+			{ name: 'Push A', weightUnit: 'ASK' }
+		],
+		routineExercises: [[{ ...rows, exerciseIndex: 0, sets: 3 }], [{ ...rows, exerciseIndex: 0, sets: 3 }]]
+	});
+
+	await openStartPage(page);
+	await expect(page.getByRole('heading', { name: 'Start workout', exact: true })).toBeVisible();
+	// Blank workout is at the top of the list; nothing selected hides switch, Next, and gym controls
+	await expect(page.getByRole('radio').first()).toContainText('Blank workout');
+	await expect(page.getByText('Pick a routine', { exact: true })).toBeVisible();
+	await expect(switchOf(page)).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0);
+	await expect(page.getByText('This gym uses')).toHaveCount(0);
+
+	const pullCard = page.getByTestId('routine-option-card').filter({ hasText: 'Pull A' });
+	const pushCard = page.getByTestId('routine-option-card').filter({ hasText: 'Push A' });
+	const blankCard = page.getByTestId('routine-card-blank');
+
+	// Selecting Pull A (fixed KG) expands switch and Next without gym unit/weights controls
+	await pickRoutine(page, 'Pull A');
+	await expect(pullCard.getByRole('switch', { name: 'Counts toward progression' })).toBeChecked();
+	await expect(pullCard.getByTestId('counts-for-progression-help')).toHaveText(HELP_ON);
+	await expect(pullCard.getByRole('button', { name: 'Next', exact: true })).toBeEnabled();
+	await expect(pullCard.getByText('This gym uses')).toHaveCount(0);
+	await expect(pullCard.getByLabel('Weights here')).toHaveCount(0);
+	await expect(pushCard.getByRole('switch')).toHaveCount(0);
+	await expect(pushCard.getByRole('button', { name: 'Next' })).toHaveCount(0);
+	await expect(blankCard.getByRole('switch')).toHaveCount(0);
+	await expect(blankCard.getByRole('button', { name: 'Next' })).toHaveCount(0);
+	await expect(switchOf(page)).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(1);
+
+	// Clearing bodyweight disables Next and shows the hint inside the selected card
+	await page.getByPlaceholder('Type here').fill('');
+	await expect(pullCard.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+	await expect(pullCard.getByText('Add your bodyweight to continue')).toBeVisible();
+	await page.getByPlaceholder('Type here').fill('80');
+	await expect(pullCard.getByText('Add your bodyweight to continue')).toHaveCount(0);
+	await expect(pullCard.getByRole('button', { name: 'Next', exact: true })).toBeEnabled();
+
+	// Switching to Push A (ASK) collapses Pull A and includes This gym uses + Weights here inline (even with 0 custom sets)
+	await pickRoutine(page, 'Push A');
+	await expect(pullCard.getByRole('switch')).toHaveCount(0);
+	await expect(pullCard.getByRole('button', { name: 'Next' })).toHaveCount(0);
+	await expect(pushCard.getByText('This gym uses')).toBeVisible();
+	await expect(pushCard.getByLabel('Weights here')).toBeVisible();
+	await expect(pushCard.getByRole('switch', { name: 'Counts toward progression' })).toBeChecked();
+	await expect(pushCard.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
+	await expect(blankCard.getByRole('switch')).toHaveCount(0);
+	await expect(switchOf(page)).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(1);
+
+	// Switching to Blank workout collapses Push A and moves gym unit/weights, switch, and Next into Blank workout
+	await pickRoutine(page, 'Blank workout');
+	await expect(pushCard.getByLabel('Weights here')).toHaveCount(0);
+	await expect(pushCard.getByRole('switch')).toHaveCount(0);
+	await expect(pushCard.getByRole('button', { name: 'Next' })).toHaveCount(0);
+	await expect(blankCard.getByText('This gym uses')).toBeVisible();
+	await expect(blankCard.getByLabel('Weights here')).toBeVisible();
+	await expect(blankCard.getByRole('switch', { name: 'Counts toward progression' })).toBeChecked();
+	await expect(blankCard.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
+	await switchOf(page).click();
+	await expect(blankCard.getByTestId('counts-for-progression-help')).toHaveText(HELP_OFF);
+	await expect(switchOf(page)).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(1);
 });
 
 test('start page, no block at all: the switch is there for a blank workout, and a workout switched off is saved as not counting', async ({
@@ -246,7 +322,7 @@ test('a block past its planned weeks and paused is "Week 5 - paused" on the dash
 });
 
 test.describe('a block past its planned weeks, the phone in UTC', () => {
-	test.use({ timezoneId: 'UTC' });
+	test.use({ timezoneId: 'UTC', serviceWorkers: 'block' });
 
 	test('a block past its planned weeks that is not paused is paused where its plan ended when the dashboard opens', async ({
 		page,
@@ -254,7 +330,11 @@ test.describe('a block past its planned weeks, the phone in UTC', () => {
 	}) => {
 		const { block } = await seedBlock(userData.userId, { overdue: true });
 		await prisma.mesocyclePause.deleteMany({ where: { mesocycleId: block.id } });
+		const reconcile = await holdFirstResponse(page, /mesocycles\.reconcileEndOfPlan/);
 		await page.goto('/dashboard');
+		await expect(page.getByText('Block past its planned schedule, all 4 weeks completed')).toBeVisible();
+		await reconcile.seen;
+		reconcile.release();
 		// 37 days, no pause: it is past its 4 weeks, so the phone has it paused where the plan ended: Week 5, stood still
 		await expect(page.getByText('Week 5 - paused')).toBeVisible();
 		await expect(page.getByText('Block finished')).toHaveCount(0);
@@ -267,7 +347,7 @@ test.describe('a block past its planned weeks, the phone in UTC', () => {
 		expect(pauses[0].pausedAt.toISOString()).toBe(new Date((startDay + 28) * DAY).toISOString());
 		expect(Date.now() - pauses[0].pausedAt.getTime()).toBeGreaterThan(5 * DAY);
 		await openStartPage(page);
-		await expect(page.getByText('Past its planned weeks')).toBeVisible();
+		await expect(page.getByText('Block past its planned schedule')).toBeVisible();
 		await expect(page.getByText('Block finished')).toHaveCount(0);
 	});
 });
@@ -288,7 +368,7 @@ test('a block past its planned weeks and paused: the mesocycle page and the star
 	await expect(page.getByTestId('start-week')).toHaveText('Week 5 - paused');
 	// The card keeps its actions (finishing is still right for an overdue block) but not the claim
 	await expect(page.getByText('Block finished')).toHaveCount(0);
-	await expect(page.getByText('Past its planned weeks')).toBeVisible();
+	await expect(page.getByText('Block past its planned schedule')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Finish block' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Extend' })).toBeVisible();
 });
@@ -299,7 +379,7 @@ test('Extend on the start page opens the block in its editor, plan loaded as sav
 }) => {
 	const { block } = await seedBlock(userData.userId, { overdue: true });
 	await openStartPage(page);
-	await expect(page.getByText('Past its planned weeks')).toBeVisible();
+	await expect(page.getByText('Block past its planned schedule')).toBeVisible();
 	await page.getByRole('button', { name: 'Extend' }).click();
 	await page.waitForURL(`/mesocycles/${block.id}/edit`);
 	// The block's own settings are loaded, not a fresh suggestion: its week 4 is 0 RIR, a suggested 4-week plan ends in a deload
@@ -316,7 +396,7 @@ test('Extend that cannot load the block says so, can be retried, and opens it on
 }) => {
 	const { block } = await seedBlock(userData.userId, { overdue: true });
 	await openStartPage(page);
-	await expect(page.getByText('Past its planned weeks')).toBeVisible();
+	await expect(page.getByText('Block past its planned schedule')).toBeVisible();
 	await page.route('**/trpc/mesocycles.findById*', (route) => route.abort());
 	await page.getByRole('button', { name: 'Extend' }).click();
 	await page.waitForURL(`/mesocycles/${block.id}/edit`);
