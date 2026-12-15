@@ -96,7 +96,7 @@ test.describe('the start page: Finish waits until the page has the block as it i
 		const { block, boundary } = await seedOverdueBlock(userData.userId);
 		const fresh = await hold(page, '**/trpc/workouts.getTodaysWorkoutData*');
 		await page.goto(START);
-		await expect(page.getByText('Past its planned weeks')).toBeVisible();
+		await expect(page.getByText('Block past its planned schedule')).toBeVisible();
 		await expect(finishOnStart(page)).toBeDisabled();
 		// Nothing has been answered yet: no pause, the block is as it was
 		expect((await state(block.id)).pauses).toHaveLength(0);
@@ -279,6 +279,7 @@ test.describe('what the start page shows once the automatic pause has been appli
 		await seedOverdueBlock(userData.userId);
 		const fresh = await hold(page, '**/trpc/workouts.getTodaysWorkoutData*');
 		await openStart(page);
+		await pickRoutine(page, 'Pull A');
 		// Not paused yet, so the switch starts on
 		await expect(switchOf(page)).toBeChecked();
 		await switchOf(page).click();

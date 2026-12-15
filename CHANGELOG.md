@@ -2,6 +2,19 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-13: inline workout start controls, Blank workout at the top, and clearer overdue block labels
+
+### Changed
+
+- On the **Start workout** screen (renamed from **Start**), **Blank workout** now sits at the top of the routine list,
+  and picking **Blank workout** or any routine opens **Counts toward progression** and **Next** right inside that card
+  (along with **This gym uses** and **Weights here** for **Blank workout** and `"Ask each time"` routines, with
+  **Weights here** always shown).
+- When **Next** is disabled because bodyweight hasn't been entered yet, a line under the button now says **Add your
+  bodyweight to continue**.
+- Blocks that have run past their planned length now say **Block past its planned schedule** (instead of **Past its
+  planned weeks**) on **Start workout**, the Dashboard, and the mesocycle's **Basics** tab.
+
 ## 2026-12-11: groundwork for your records on the Profile
 
 ### Added

@@ -202,7 +202,8 @@ test('create a workout with active mesocycle', async ({ page }) => {
 	await expect(page.getByRole('main')).toContainText('Legs B Not done yet');
 	await page.getByPlaceholder('Type here').click();
 	await page.getByPlaceholder('Type here').fill('100');
-	await expect(page.getByRole('button', { name: 'Pick a routine' })).toBeDisabled();
+	await expect(page.getByText('Pick a routine', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0);
 	// No visible title on the workout's screens, only one for screen readers
 	await expect(page.getByRole('heading', { level: 2 })).toHaveCSS('position', 'absolute');
 	await pickRoutine(page, 'Pull A');
