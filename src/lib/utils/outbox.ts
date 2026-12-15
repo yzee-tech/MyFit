@@ -54,6 +54,8 @@ export type OutboxEntry = {
 	attempts: number;
 	lastAttemptAt: string | null;
 	lastError: string | null;
+	/** Refused for a time too far ahead: its date and time can be fixed on the phone before it is sent again */
+	fixTimes?: boolean;
 };
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -126,9 +128,9 @@ export type FailureKind = 'waiting' | 'signIn' | 'refused';
 /**
  * What a failed send means, from what the browser got: no answer, a 5xx or a timeout means try again
  * later (the id makes that safe); 401 means signed out; any other answer is a refusal. A zod refusal
- * after an app update is told as such
+ * after an app update is told as such, and a time too far ahead (marked futureTime) as one to fix
  */
-export function classifyFailure(error: unknown): { kind: FailureKind; reason: string } {
+export function classifyFailure(error: unknown): { kind: FailureKind; reason: string; fixTimes?: true } {
 	const e = error as {
 		shape?: { message?: string; data?: { code?: string; httpStatus?: number } } | null;
 		data?: { code?: string; httpStatus?: number } | null;
@@ -149,6 +151,16 @@ export function classifyFailure(error: unknown): { kind: FailureKind; reason: st
 		status === 429
 	) {
 		return { kind: 'waiting', reason: 'The server had a problem' };
+	}
+	// A start or end too far ahead (a phone clock set wrong): the server marks this refusal (futureTime) and says which
+	// time; it can be fixed on the phone. Any other 422 is a plain refusal
+	const futureTime = (data as { futureTime?: string | null } | undefined)?.futureTime;
+	if (futureTime) {
+		return {
+			kind: 'refused',
+			reason: e?.shape?.message || e?.message || 'The workout is dated in the future',
+			fixTimes: true
+		};
 	}
 	if (code === 'BAD_REQUEST') return { kind: 'refused', reason: 'This workout needs a newer version of the app' };
 	return { kind: 'refused', reason: e?.shape?.message || e?.message || 'The server refused it' };
@@ -207,7 +219,8 @@ export async function runOutbox(options: {
 							state: failure.kind,
 							attempts: candidate.attempts + 1,
 							lastAttemptAt: new Date(now()).toISOString(),
-							lastError: failure.kind === 'waiting' ? null : failure.reason
+							lastError: failure.kind === 'waiting' ? null : failure.reason,
+							fixTimes: failure.fixTimes
 						}
 					: candidate
 			);

@@ -15,6 +15,7 @@
 	import { workoutRunes } from '../workoutRunes.svelte';
 	import { buildWorkoutSaveData, saveWorkoutEdits } from '../saveWorkout';
 	import WorkoutComparisonChart from './(components)/WorkoutComparisonChart.svelte';
+	import EditWorkoutDetails from '../exercises/(components)/EditWorkoutDetails.svelte';
 	import Quotes from '$lib/components/settings/Quotes.svelte';
 	import { workoutOutbox, withTimeout } from '$lib/workoutOutbox.svelte';
 	import { classifyFailure, outboxLabel, type OutboxRequest } from '$lib/utils/outbox';
@@ -25,6 +26,8 @@
 		data.userSettings.motivationalQuotesEnabled && data.userSettings.quotesDisplayModes.includes('POST_WORKOUT');
 
 	let savingWorkout = $state(false);
+	// Save was refused for a time too far ahead: the server's words (which time), with the date and time to fix here
+	let timesToFix: string | null = $state(null);
 	// The id of a workout just kept on the phone: this page then says so, and has no workout left to show
 	let keptOnPhoneId: string | null = $state(null);
 	let sentFromPhone = $derived(keptOnPhoneId !== null && !workoutOutbox.has(keptOnPhoneId));
@@ -144,6 +147,7 @@
 			await goto('/workouts');
 		} catch (error) {
 			// Nothing is lost: the workout stays here to save again
+			if (error instanceof TRPCClientError && error.data?.futureTime) timesToFix = error.message;
 			toast.error(
 				// The server's own words when it answered; a request that never got there has none worth showing
 				error instanceof TRPCClientError && error.shape
@@ -216,6 +220,13 @@
 		<Textarea id="workout-note" placeholder="Type here (optional)" bind:value={workoutRunes.workoutData!.note}
 		></Textarea>
 	</div>
+
+	{#if timesToFix}
+		<div class="mt-4">
+			<p class="mb-2 text-sm text-destructive" data-testid="times-to-fix">{timesToFix}</p>
+			<EditWorkoutDetails open />
+		</div>
+	{/if}
 
 	<div class="mt-auto grid grid-cols-2 gap-1">
 		<Button onclick={() => window.history.back()} variant="secondary">Previous</Button>

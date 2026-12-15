@@ -10,6 +10,7 @@ import { trpc } from '$lib/trpc/client';
 import type { RouterInputs } from '$lib/trpc/router';
 import {
 	byStartedAt,
+	outboxLabel,
 	readOutbox,
 	retryWaitMs,
 	runOutbox,
@@ -37,6 +38,20 @@ export function withTimeout<T>(promise: Promise<T>, ms = SEND_TIMEOUT_MS): Promi
 			}
 		);
 	});
+}
+
+/** What a Fix date and time dialog relies on: changed since it opened, another tab acted on the entry meanwhile */
+function fixFingerprint(entry: OutboxEntry): string {
+	const { startedAt, endedAt } = entry.request.workoutData;
+	return JSON.stringify([
+		entry.state,
+		entry.attempts,
+		entry.lastAttemptAt,
+		entry.lastError,
+		entry.fixTimes ?? false,
+		startedAt ? new Date(startedAt).toISOString() : null,
+		endedAt ? new Date(endedAt).toISOString() : null
+	]);
 }
 
 function createWorkoutOutbox() {
@@ -168,6 +183,58 @@ function createWorkoutOutbox() {
 			);
 			if (writeOutbox(localStorage, next)) all = next;
 			return send('manual');
+		},
+		/**
+		 * A workout refused for its time, with the date and time fixed on the phone: the same workout (its id, which
+		 * keeps a second send from saving it twice), sets and note, sent again now. `opened` is the entry as the
+		 * dialog showed it: under the lock the sender holds, the stored one must still be this account's, still
+		 * refused for its time, and unchanged since, or nothing is written or sent ("gone": sent or discarded,
+		 * maybe in another tab; "changed": another tab got there first; "storage": the phone wouldn't keep it)
+		 */
+		async fixTimes(
+			opened: OutboxEntry,
+			startedAt: Date,
+			endedAt: Date
+		): Promise<'sent' | 'gone' | 'changed' | 'storage'> {
+			const account = userId;
+			if (!browser || account === null) return 'gone';
+			const write = (): 'ok' | 'gone' | 'changed' | 'storage' => {
+				const entries = readOutbox(localStorage).entries;
+				const current = entries.find((entry) => entry.clientId === opened.clientId);
+				if (!current || current.userId !== account) return 'gone';
+				if (current.state !== 'refused' || !current.fixTimes || fixFingerprint(current) !== fixFingerprint(opened)) {
+					return 'changed';
+				}
+				const request = {
+					...current.request,
+					workoutData: {
+						...current.request.workoutData,
+						startedAt: startedAt.toISOString(),
+						endedAt: endedAt.toISOString()
+					}
+				};
+				const next = entries.map((entry) =>
+					entry.clientId === current.clientId
+						? {
+								...entry,
+								request,
+								label: outboxLabel(request),
+								state: 'waiting' as const,
+								attempts: 0,
+								lastAttemptAt: null,
+								lastError: null,
+								fixTimes: undefined
+							}
+						: entry
+				);
+				return writeOutbox(localStorage, next) ? 'ok' : 'storage';
+			};
+			// Waits its turn for the lock (a send in progress, another tab's fix), then checks and writes in one go
+			const result = navigator.locks ? await navigator.locks.request('workoutOutbox', async () => write()) : write();
+			load();
+			if (result !== 'ok') return result;
+			await send('manual');
+			return 'sent';
 		},
 		discard(clientId: string) {
 			const next = readOutbox(localStorage).entries.filter((entry) => entry.clientId !== clientId);

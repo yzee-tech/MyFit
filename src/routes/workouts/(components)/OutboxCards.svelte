@@ -1,16 +1,20 @@
 <script lang="ts">
 	import ResponsiveDialog from '$lib/components/ResponsiveDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
 	import { formatWorkoutDate } from '$lib/utils/calendarDays';
+	import { tooFarAhead } from '$lib/utils/futureTimes';
 	import type { OutboxEntry } from '$lib/utils/outbox';
-	import { formatWorkoutLength } from '$lib/utils/workoutLength';
+	import { formatWorkoutLength, workoutMinutes } from '$lib/utils/workoutLength';
 	import { workoutOutbox } from '$lib/workoutOutbox.svelte';
 	import { toast } from 'svelte-sonner';
 
 	/**
 	 * The workouts still waiting on this phone, at the top of the Workouts list: "Not sent yet" with Send now,
-	 * or "Couldn't be sent" with the reason and Retry, Discard and Copy details. Each shows its date, name,
-	 * length and number of sets (not its volume: that is worked out on the server)
+	 * or "Couldn't be sent" with the reason and Retry, Discard and Copy details (and, refused for a time too far
+	 * ahead, Fix date and time: Retry would send the same time). Each shows its date, name, length and number
+	 * of sets (not its volume: that is worked out on the server)
 	 */
 	let discarding: OutboxEntry | null = $state(null);
 	let discardOpen = $state(false);
@@ -28,6 +32,69 @@
 		} else {
 			toast.error("Couldn't copy: the text is shown to select");
 			shownText = { clientId: entry.clientId, text: result.text };
+		}
+	}
+
+	// Fix date and time: the workout's local date, start time and length, prefilled with what it was stamped with
+	const MAX_MINUTES = 600;
+	let fixing: OutboxEntry | null = $state(null);
+	let fixOpen = $state(false);
+	let fixDate = $state('');
+	let fixTime = $state('');
+	let fixMinutes = $state(0);
+	// What it was stamped with, to the millisecond: a field left as it was keeps its exact value
+	type FixOriginal = { start: Date; end: Date; date: string; time: string };
+	let fixOriginal = $state<FixOriginal | null>(null);
+	let lengthEdited = $state(false);
+	const pad = (value: number) => String(value).padStart(2, '0');
+	let fixStart = $derived(
+		fixOriginal && fixDate === fixOriginal.date && fixTime === fixOriginal.time
+			? fixOriginal.start
+			: new Date(`${fixDate}T${fixTime}`)
+	);
+	// On this phone's clock, which may be the wrong one: a hint, the server decides
+	let fixStillAhead = $derived(tooFarAhead(fixStart));
+	let fixTooLong = $derived(lengthEdited && Number(fixMinutes) > MAX_MINUTES);
+
+	function askFix(entry: OutboxEntry) {
+		const start = new Date(entry.request.workoutData.startedAt ?? entry.queuedAt);
+		const end = new Date(entry.request.workoutData.endedAt ?? start);
+		fixDate = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
+		fixTime = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
+		fixMinutes = workoutMinutes(start, end);
+		fixOriginal = { start, end, date: fixDate, time: fixTime };
+		lengthEdited = false;
+		// As shown now: a tab that changes it meanwhile makes this dialog stale, and Save then changes nothing
+		fixing = $state.snapshot(entry) as OutboxEntry;
+		fixOpen = true;
+	}
+
+	async function saveFix() {
+		if (!fixing || !fixOriginal) return;
+		const start = fixStart;
+		const minutes = Number(fixMinutes);
+		if (Number.isNaN(start.getTime()) || (lengthEdited && (!Number.isFinite(minutes) || minutes < 0))) {
+			toast.error('Enter a date, a start time and a length');
+			return;
+		}
+		// Said in the dialog: never cut short without a word
+		if (fixTooLong) return;
+		// The length left as it was keeps its exact time, seconds included: the end moves with the start
+		const end = lengthEdited
+			? new Date(start.getTime() + Math.round(minutes) * 60000)
+			: new Date(fixOriginal.end.getTime() + (start.getTime() - fixOriginal.start.getTime()));
+		const opened = fixing;
+		fixOpen = false;
+		fixing = null;
+		const result = await workoutOutbox.fixTimes(opened, start, end);
+		if (result === 'gone') {
+			toast.error(
+				'This workout is no longer waiting on this phone (sent or discarded, maybe in another tab). Nothing was changed.'
+			);
+		} else if (result === 'changed') {
+			toast.error('This workout was changed in another tab. Nothing was saved: have a look and try again.');
+		} else if (result === 'storage') {
+			toast.error("Couldn't change it on this phone");
 		}
 	}
 
@@ -102,6 +169,11 @@
 					Discard
 				</Button>
 				<Button class="h-8" onclick={() => copy(entry)} size="sm" variant="outline">Copy details</Button>
+				{#if entry.fixTimes}
+					<Button class="h-8" disabled={workoutOutbox.sending} onclick={() => askFix(entry)} size="sm">
+						Fix date and time
+					</Button>
+				{/if}
 			{:else}
 				<Button class="h-8" disabled={workoutOutbox.sending} onclick={() => workoutOutbox.send('manual')} size="sm">
 					Send now
@@ -130,4 +202,39 @@
 		{/if}
 	{/snippet}
 	<Button data-testid="outbox-discard-confirm" onclick={discard} variant="destructive">Discard</Button>
+</ResponsiveDialog>
+
+<ResponsiveDialog cancelLabel="Cancel" title="Fix date and time" bind:open={fixOpen}>
+	{#snippet description()}
+		{#if fixing}
+			{fixing.label}: when it really started, and how long it took. It is then sent again.
+		{/if}
+	{/snippet}
+	<div class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
+		<Label for="outbox-fix-date">Date</Label>
+		<Input id="outbox-fix-date" required type="date" bind:value={fixDate} />
+		<Label for="outbox-fix-time">Start time</Label>
+		<Input id="outbox-fix-time" required type="time" bind:value={fixTime} />
+		<Label for="outbox-fix-minutes">Length (min)</Label>
+		<Input
+			id="outbox-fix-minutes"
+			max={MAX_MINUTES}
+			min={0}
+			oninput={() => (lengthEdited = true)}
+			step={1}
+			type="number"
+			bind:value={fixMinutes}
+		/>
+	</div>
+	{#if fixTooLong}
+		<p class="text-sm text-destructive" data-testid="outbox-fix-too-long">
+			A workout can be at most {MAX_MINUTES} minutes (10 hours) long.
+		</p>
+	{/if}
+	{#if fixStillAhead}
+		<p class="text-sm text-destructive" data-testid="outbox-fix-ahead">
+			The start time is more than an hour from now. Pick a time that has already passed.
+		</p>
+	{/if}
+	<Button onclick={saveFix}>Save and send</Button>
 </ResponsiveDialog>

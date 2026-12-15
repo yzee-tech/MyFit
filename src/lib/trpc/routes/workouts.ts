@@ -41,6 +41,7 @@ import {
 	type WorkoutExercise
 } from '@prisma/client';
 import { TRPCError } from '@trpc/server';
+import { FutureTimeError, futureTimeRefusal, timeTooFarAhead } from '$lib/utils/futureTimes';
 import { monthInput } from './stats';
 import { ignoreExerciseLink } from '$lib/trpc/exerciseLinkInput';
 import { APP_UPDATED_MESSAGE } from '$lib/trpc/appUpdated';
@@ -263,6 +264,21 @@ const workoutInputDataSchema = z.object({
 });
 
 /**
+ * Refuses a start (or, for an edit, an end) more than an hour after the server's clock, saying which. A 422 marked
+ * as this refusal (futureTime, see $lib/trpc/t), so the phone offers to fix the time for it and for no other 422
+ */
+function assertNotTooFarAhead(times: { start?: Date | string; end?: Date | string }) {
+	const which = timeTooFarAhead(times);
+	if (which) {
+		throw new TRPCError({
+			code: 'UNPROCESSABLE_CONTENT',
+			message: futureTimeRefusal(which),
+			cause: new FutureTimeError(which)
+		});
+	}
+}
+
+/**
  * A new workout as the server takes it. A workout saved with no signal waits on the phone as exactly this
  * input (see $lib/workoutOutbox) and is sent after app updates too, so a change to it must stay additive
  * and optional: tests/progression/offlineSaving.spec.ts keeps a sample of a queued request parsing
@@ -319,13 +335,16 @@ async function alreadySavedWorkout(userId: string, workoutId: string) {
 	};
 }
 
-/** A new workout's end time: the one given (its last ticked set), kept between its start and now */
+/**
+ * A new workout's end time: the one given (its last ticked set), kept between its start and now. A start accepted
+ * inside the grace hour can be after the server's clock: that workout ends where it starts, never before it
+ */
 function newWorkoutEnd(startedAt: Date, endedAt: Date | string | undefined) {
-	const now = new Date();
-	if (endedAt === undefined) return now;
+	const latest = Math.max(Date.now(), startedAt.getTime());
+	if (endedAt === undefined) return new Date(latest);
 	const end = new Date(endedAt);
-	if (isNaN(end.getTime())) return now;
-	return new Date(Math.min(Math.max(end.getTime(), startedAt.getTime()), now.getTime()));
+	if (isNaN(end.getTime())) return new Date(latest);
+	return new Date(Math.min(Math.max(end.getTime(), startedAt.getTime()), latest));
 }
 
 /**
@@ -893,6 +912,8 @@ export const workouts = t.router({
 			const already = await alreadySavedWorkout(ctx.userId, input.clientId);
 			if (already) return already;
 		}
+		// After the duplicate check: a workout already saved is "already saved", whatever its time says now
+		assertNotTooFarAhead({ start: input.workoutData.startedAt });
 		await assertSetsMatchMeasures(ctx.userId, input);
 		const startedAt = new Date(input.workoutData.startedAt ?? new Date());
 		const routineName = routineNameOf(input.workoutData);
@@ -1024,8 +1045,9 @@ export const workouts = t.router({
 				select: { routineName: true, isDeload: true, countsForProgression: true, startedAt: true }
 			});
 			if (!existing) throw new TRPCError({ code: 'NOT_FOUND', message: 'Workout not found' });
-			await assertSetsMatchMeasures(ctx.userId, input.data);
 			const startedAt = input.data.workoutData.startedAt ?? existing.startedAt;
+			assertNotTooFarAhead({ start: startedAt, end: input.endedAt });
+			await assertSetsMatchMeasures(ctx.userId, input.data);
 			const workout: Prisma.WorkoutUncheckedCreateInput = {
 				id: input.id,
 				userId: ctx.userId,
