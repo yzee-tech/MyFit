@@ -52,7 +52,16 @@
 		if (Number.isNaN(startedAt.getTime()) || !Number.isFinite(minutes)) return;
 		// 0 is fine: a workout saved straight after it started
 		const length = Math.min(Math.max(Math.round(minutes), 0), 600);
-		if (startChanged) workoutRunes.workoutData.startedAt = startedAt;
+		if (startChanged) {
+			// A new workout ends at its last ticked set: moved with the start, so a start fixed after a Save refused
+			// for its time keeps the workout's length (left behind, the server would end it at "now")
+			const lastActivityAt = workoutRunes.lastActivityAt;
+			if (!pastWorkout && lastActivityAt) {
+				const moved = startedAt.getTime() - details.startedAt.getTime();
+				workoutRunes.lastActivityAt = new Date(new Date(lastActivityAt).getTime() + moved).toISOString();
+			}
+			workoutRunes.workoutData.startedAt = startedAt;
+		}
 		workoutRunes.workoutData.endedAt = new Date(startedAt.getTime() + length * 60000);
 		workoutRunes.saveStoresToLocalStorage();
 	}
