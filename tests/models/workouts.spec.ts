@@ -1692,6 +1692,54 @@ test('a new workout refused for a start more than an hour ahead keeps its length
 	expect(Math.abs(saved.endedAt.getTime() - saved.startedAt.getTime() - 45 * 60000)).toBeLessThan(60000);
 });
 
+test('a fixed start whose tracked end is still ahead: the preview says Save can shorten it, and Save stores what it said', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, ['Barbell rows']);
+	// Stamped by a phone clock 3 hours fast, the only set ticked 45 minutes in
+	await page.clock.install({ time: new Date(Date.now() + 3 * 3600000) });
+	await page.goto('/workouts');
+	await page.getByLabel('create-workout').click();
+	await page.getByPlaceholder('Type here').fill('80');
+	await page.getByRole('button', { name: 'Next' }).click();
+	await quickAdd(page, ['Barbell rows']);
+	await page.locator('[id="Barbell\\ rows-set-1-load"]').fill('40');
+	await page.locator('[id="Barbell\\ rows-set-1-reps"]').fill('10');
+	await page.locator('[id="Barbell\\ rows-set-1-RIR"]').fill('2');
+	await page.clock.fastForward('45:00');
+	await page.getByTestId('Barbell rows-set-1-action').click();
+	await page.getByRole('button', { name: 'Next' }).click();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('times-to-fix')).toContainText('start time');
+
+	// The phone's clock is put right, and the start moved to 15 minutes ago: 45 minutes from then ends after now
+	await page.clock.setSystemTime(new Date());
+	const fifteenAgo = await page.evaluate(() => {
+		const date = new Date(Date.now() - 15 * 60000);
+		const pad = (value: number) => String(value).padStart(2, '0');
+		return {
+			day: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+			time: `${pad(date.getHours())}:${pad(date.getMinutes())}`
+		};
+	});
+	await page.getByLabel('Date', { exact: true }).fill(fifteenAgo.day);
+	await page.getByLabel('Date', { exact: true }).blur();
+	await page.getByLabel('Start time').fill(fifteenAgo.time);
+	await page.getByLabel('Start time').blur();
+	await page.getByRole('button', { name: 'Done' }).click();
+	await expect(page.getByTestId('edit-workout-summary')).toContainText('Tracked duration 45 min');
+	await expect(page.getByTestId('tracked-duration-note')).toContainText('Save ends it now');
+
+	// Save ends it at the server's now: about the 15 minutes the note said, not the 45 tracked
+	await saveWorkout(page);
+	const start = new Date(await page.evaluate(({ day, time }) => new Date(`${day}T${time}`).toISOString(), fifteenAgo));
+	const saved = await prisma.workout.findFirstOrThrow({ where: { userId: userData.userId, startedAt: start } });
+	const minutes = (saved.endedAt.getTime() - saved.startedAt.getTime()) / 60000;
+	expect(minutes).toBeGreaterThan(13);
+	expect(minutes).toBeLessThan(18);
+});
+
 test('editing a past workout: a length-only edit, or the same start time typed again, keeps the start instant to the millisecond', async ({
 	page,
 	userData

@@ -348,6 +348,8 @@ test('a waiting workout refused for a time in the future: Fix date and time corr
 	await dialog.getByLabel('Date', { exact: true }).fill(yesterday);
 	await dialog.getByLabel('Start time').fill('18:00');
 	await dialog.getByRole('button', { name: 'Save and send' }).click();
+	// This workout was sent: said so
+	await expect(page.getByRole('status').filter({ hasText: 'Workout sent' })).toBeVisible();
 
 	// Sent with the new time; the same workout (its id), exact length and sets
 	await expect(card).toHaveCount(0);
@@ -358,6 +360,42 @@ test('a waiting workout refused for a time in the future: Fix date and time corr
 	expect(saved[0].startedAt.getTime()).toBe(expectedStart);
 	expect(saved[0].endedAt.getTime() - saved[0].startedAt.getTime()).toBe(length);
 	expect(await prisma.workoutExerciseSet.count({ where: { workoutExercise: { workoutId: ahead.clientId } } })).toBe(1);
+});
+
+test('Fix date and time with the server out of reach: kept on the phone and said so, never "sent"', async ({
+	page,
+	userData
+}) => {
+	const ahead = waitingEntry(userData.userId, {
+		state: 'refused',
+		attempts: 1,
+		lastError: "This workout's start time is more than an hour from now.",
+		fixTimes: true
+	});
+	(ahead.request.workoutData as Record<string, unknown>).startedAt = new Date(Date.now() + 3 * 3600000).toISOString();
+	(ahead.request.workoutData as Record<string, unknown>).endedAt = new Date(Date.now() + 4 * 3600000).toISOString();
+	await seedOutbox(page, [ahead]);
+	await page.goto('/workouts');
+	const card = page.getByTestId('outbox-card');
+	await page.route(CREATE, (route) => route.abort());
+	await card.getByRole('button', { name: 'Fix date and time' }).click();
+	const dialog = page.getByRole('dialog');
+	const yesterday = await page.evaluate(() => {
+		const date = new Date(Date.now() - 86400000);
+		return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+	});
+	await dialog.getByLabel('Date', { exact: true }).fill(yesterday);
+	await dialog.getByLabel('Start time').fill('07:00');
+	await dialog.getByRole('button', { name: 'Save and send' }).click();
+
+	// The correction is kept and waits to be sent: the person is told just that
+	await expect(page.getByRole('status').filter({ hasText: 'Saved on this phone. Not sent yet.' })).toBeVisible();
+	await expect(card.getByTestId('outbox-card-tag')).toHaveText('Not sent yet');
+	await expect(page.getByRole('status').filter({ hasText: 'Workout sent' })).toHaveCount(0);
+	expect(await savedWorkouts(userData.userId)).toHaveLength(0);
+	const kept = (await outboxOf(page))[0] as { state: string; request: { workoutData: { startedAt: string } } };
+	expect(kept.state).toBe('waiting');
+	expect(new Date(kept.request.workoutData.startedAt).getTime()).toBeLessThan(Date.now());
 });
 
 test('Fix date and time from a stale dialog changes nothing: not over a newer correction, not on a workout already gone', async ({

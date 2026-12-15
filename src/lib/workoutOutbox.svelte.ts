@@ -76,7 +76,8 @@ function createWorkoutOutbox() {
 	/** This account's, oldest first */
 	const mine = $derived(userId === null ? [] : all.filter((entry) => entry.userId === userId).sort(byStartedAt));
 
-	async function send(trigger: RunTrigger): Promise<{ sent: number; stillWaiting: number }> {
+	/** `quiet`: the caller says what was sent (Fix date and time, which speaks for its own workout) */
+	async function send(trigger: RunTrigger, quiet = false): Promise<{ sent: number; stillWaiting: number }> {
 		if (!browser || userId === null || sending) return { sent: 0, stillWaiting: mine.length };
 		// The timer and the "back online" nudges skip a phone that knows it has no connection
 		if (trigger !== 'manual' && trigger !== 'beforeStart' && navigator.onLine === false) {
@@ -118,7 +119,7 @@ function createWorkoutOutbox() {
 			load();
 		}
 		if (sent > 0) {
-			toast.success(sent === 1 ? 'Workout sent' : `${sent} workouts sent`);
+			if (!quiet) toast.success(sent === 1 ? 'Workout sent' : `${sent} workouts sent`);
 			for (const label of outsideBlock) {
 				toast.info(`${label} was saved outside its block: the block was deleted while it waited`);
 			}
@@ -189,13 +190,14 @@ function createWorkoutOutbox() {
 		 * keeps a second send from saving it twice), sets and note, sent again now. `opened` is the entry as the
 		 * dialog showed it: under the lock the sender holds, the stored one must still be this account's, still
 		 * refused for its time, and unchanged since, or nothing is written or sent ("gone": sent or discarded,
-		 * maybe in another tab; "changed": another tab got there first; "storage": the phone wouldn't keep it)
+		 * maybe in another tab; "changed": another tab got there first; "storage": the phone wouldn't keep it). Written,
+		 * it is "sent" only if this workout left the list, else "queued": kept on the phone, to be sent later
 		 */
 		async fixTimes(
 			opened: OutboxEntry,
 			startedAt: Date,
 			endedAt: Date
-		): Promise<'sent' | 'gone' | 'changed' | 'storage'> {
+		): Promise<'sent' | 'queued' | 'gone' | 'changed' | 'storage'> {
 			const account = userId;
 			if (!browser || account === null) return 'gone';
 			const write = (): 'ok' | 'gone' | 'changed' | 'storage' => {
@@ -233,8 +235,12 @@ function createWorkoutOutbox() {
 			const result = navigator.locks ? await navigator.locks.request('workoutOutbox', async () => write()) : write();
 			load();
 			if (result !== 'ok') return result;
-			await send('manual');
-			return 'sent';
+			// Said for this workout only: "sent" just when it left the list (others sent in the same go are counted apart)
+			const { sent } = await send('manual', true);
+			const stillQueued = readOutbox(localStorage).entries.some((entry) => entry.clientId === opened.clientId);
+			const others = stillQueued ? sent : sent - 1;
+			if (others > 0) toast.success(others === 1 ? '1 other workout sent' : `${others} other workouts sent`);
+			return stillQueued ? 'queued' : 'sent';
 		},
 		discard(clientId: string) {
 			const next = readOutbox(localStorage).entries.filter((entry) => entry.clientId !== clientId);

@@ -2,6 +2,16 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-15: honest length preview and send message when fixing a workout's time
+
+### Changed
+
+- After a new workout's start time is fixed, its summary now says **Tracked duration**. If that tracked end is after
+  now, a note says Save will end the workout now, so the saved length can be shorter.
+- After **Fix date and time** on a workout kept on your phone, the app now says **Saved on this phone. Not sent yet.**
+  when the correction is kept but the workout couldn't be sent yet. **Workout sent** only shows when that workout
+  was sent.
+
 ## 2026-12-15: workouts can't be saved with a time in the future
 
 ### Changed
