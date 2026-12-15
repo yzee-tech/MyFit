@@ -1649,6 +1649,27 @@ test('editing a past workout: a time more than an hour ahead is refused on Save,
 	await expect(page.getByTestId('workout-in-future')).toHaveCount(0);
 	// The refusal is now the last save's, not this draft's: said so, not shown as if it still applied
 	await expect(page.getByTestId('times-to-fix')).toHaveText(/^Last save's error: /);
+
+	// Saved again with the date ahead, and fixed while that Save is still on its way: the refusal that comes back is
+	// for the times that were sent, so it is the last save's error, not a problem with the corrected draft
+	await page.getByLabel('Date', { exact: true }).fill(iso(new Date(Date.now() + 2 * 86400000)));
+	await page.getByLabel('Date', { exact: true }).blur();
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(/workouts\.editById/, async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await page.getByLabel('Date', { exact: true }).fill(iso(workout.startedAt));
+	await page.getByLabel('Date', { exact: true }).blur();
+	const refusal = page.waitForResponse(/workouts\.editById/);
+	release();
+	expect((await refusal).status()).toBe(422);
+	// Its answer is in: the Save button is back, and the refusal is shown as the last save's, for the times it was about
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+	await expect(page.getByTestId('times-to-fix')).toHaveText(/^Last save's error: /);
+	await page.unroute(/workouts\.editById/);
 	await saveWorkout(page);
 	const saved = await prisma.workout.findUniqueOrThrow({ where: { id: workout.id } });
 	expect(iso(saved.startedAt)).toBe(iso(workout.startedAt));

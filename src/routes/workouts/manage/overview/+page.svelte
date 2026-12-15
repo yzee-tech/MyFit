@@ -119,6 +119,8 @@
 
 	async function submitWorkout(createData: CreateData) {
 		savingWorkout = true;
+		// The times this Save sends: a refusal is about these, even if the draft is changed before it comes back
+		const submittedTimes = timesKey();
 		try {
 			let message;
 			// A new blank workout (e.g. with a trainer) can be kept as a routine
@@ -158,7 +160,7 @@
 			// Nothing is lost: the workout stays here to save again
 			if (error instanceof TRPCClientError && error.data?.futureTime) {
 				timesToFix = error.message;
-				refusedTimes = timesKey();
+				refusedTimes = submittedTimes;
 			}
 			toast.error(
 				// The server's own words when it answered; a request that never got there has none worth showing
