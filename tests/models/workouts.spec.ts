@@ -1647,6 +1647,8 @@ test('editing a past workout: a time more than an hour ahead is refused on Save,
 	await page.getByLabel('Date', { exact: true }).fill(iso(workout.startedAt));
 	await page.getByLabel('Date', { exact: true }).blur();
 	await expect(page.getByTestId('workout-in-future')).toHaveCount(0);
+	// The refusal is now the last save's, not this draft's: said so, not shown as if it still applied
+	await expect(page.getByTestId('times-to-fix')).toHaveText(/^Last save's error: /);
 	await saveWorkout(page);
 	const saved = await prisma.workout.findUniqueOrThrow({ where: { id: workout.id } });
 	expect(iso(saved.startedAt)).toBe(iso(workout.startedAt));
@@ -1687,7 +1689,9 @@ test('a new workout refused for a start more than an hour ahead keeps its length
 	await page.getByRole('button', { name: 'Done' }).click();
 	await expect(page.getByTestId('edit-workout-summary')).toContainText('45 min');
 	// The note is there whatever the phone's clock says: Save goes by the server's
-	await expect(page.getByTestId('tracked-duration-note')).toContainText("server's clock");
+	await expect(page.getByTestId('tracked-duration-note')).toContainText(
+		"Save uses the server's clock, so the saved duration may be shorter. If the start is still ahead of the server's clock, it saves as 0 minutes."
+	);
 	await saveWorkout(page);
 	const start = new Date(await page.evaluate((day) => new Date(`${day}T18:00`).toISOString(), yesterday));
 	const saved = await prisma.workout.findFirstOrThrow({ where: { userId: userData.userId, startedAt: start } });
@@ -1731,7 +1735,9 @@ test('a fixed start whose tracked end is still ahead: the preview says Save can 
 	await page.getByLabel('Start time').blur();
 	await page.getByRole('button', { name: 'Done' }).click();
 	await expect(page.getByTestId('edit-workout-summary')).toContainText('Tracked duration 45 min');
-	await expect(page.getByTestId('tracked-duration-note')).toContainText("server's clock");
+	await expect(page.getByTestId('tracked-duration-note')).toContainText(
+		"Save uses the server's clock, so the saved duration may be shorter. If the start is still ahead of the server's clock, it saves as 0 minutes."
+	);
 
 	// Save ends it at the server's now: about the 15 minutes the note said, not the 45 tracked
 	await saveWorkout(page);

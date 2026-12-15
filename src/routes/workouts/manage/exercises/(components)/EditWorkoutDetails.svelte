@@ -88,8 +88,8 @@
 				{#if !pastWorkout}
 					<!-- Save goes by the server's clock, not this phone's: told as a rule, never worked out from this clock -->
 					<span class="text-xs text-muted-foreground" data-testid="tracked-duration-note">
-						Save goes by the server's clock: it ends the workout no later than the server's time, so the saved length
-						can be shorter than tracked. A start still ahead of the server's time saves as 0 minutes.
+						Save uses the server's clock, so the saved duration may be shorter. If the start is still ahead of the
+						server's clock, it saves as 0 minutes.
 					</span>
 				{/if}
 				<span class="text-muted-foreground">

@@ -28,6 +28,15 @@
 	let savingWorkout = $state(false);
 	// Save was refused for a time too far ahead: the server's words (which time), with the date and time to fix here
 	let timesToFix: string | null = $state(null);
+	// The times that refusal was for: once the start or end changes, it is the last save's error, not this draft's
+	let refusedTimes: string | null = $state(null);
+	const timesKey = () =>
+		JSON.stringify([
+			workoutRunes.workoutData?.startedAt ?? null,
+			workoutRunes.workoutData?.endedAt ?? null,
+			workoutRunes.lastActivityAt
+		]);
+	let refusalIsOld = $derived(timesToFix !== null && refusedTimes !== timesKey());
 	// The id of a workout just kept on the phone: this page then says so, and has no workout left to show
 	let keptOnPhoneId: string | null = $state(null);
 	let sentFromPhone = $derived(keptOnPhoneId !== null && !workoutOutbox.has(keptOnPhoneId));
@@ -147,7 +156,10 @@
 			await goto('/workouts');
 		} catch (error) {
 			// Nothing is lost: the workout stays here to save again
-			if (error instanceof TRPCClientError && error.data?.futureTime) timesToFix = error.message;
+			if (error instanceof TRPCClientError && error.data?.futureTime) {
+				timesToFix = error.message;
+				refusedTimes = timesKey();
+			}
 			toast.error(
 				// The server's own words when it answered; a request that never got there has none worth showing
 				error instanceof TRPCClientError && error.shape
@@ -223,7 +235,11 @@
 
 	{#if timesToFix}
 		<div class="mt-4">
-			<p class="mb-2 text-sm text-destructive" data-testid="times-to-fix">{timesToFix}</p>
+			{#if refusalIsOld}
+				<p class="mb-2 text-sm text-muted-foreground" data-testid="times-to-fix">Last save's error: {timesToFix}</p>
+			{:else}
+				<p class="mb-2 text-sm text-destructive" data-testid="times-to-fix">{timesToFix}</p>
+			{/if}
 			<EditWorkoutDetails open />
 		</div>
 	{/if}

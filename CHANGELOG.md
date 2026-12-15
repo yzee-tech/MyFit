@@ -6,9 +6,9 @@ What changed in MyFit, newest first.
 
 ### Changed
 
-- After a new workout's start time is fixed, its summary now says **Tracked duration**, with a note that Save goes by
-  the server's clock: the saved length can be shorter than tracked, and a start still ahead of the server's time saves
-  as 0 minutes.
+- After a new workout's start time is fixed, its summary now says **Tracked duration**, with a note: Save uses the
+  server's clock, so the saved duration may be shorter, and a start still ahead of the server's clock saves as 0 minutes.
+  Once you change the time, the refusal shown above it is marked as the last save's error, not as still applying.
 - After **Fix date and time** on a workout kept on your phone, **Workout sent** only shows when the server confirmed
   that workout. If the correction is kept but the workout couldn't be sent yet, it says **Saved on this phone. Not sent
   yet.** If the workout left the phone's list without being confirmed (for example, discarded in another tab), it says
