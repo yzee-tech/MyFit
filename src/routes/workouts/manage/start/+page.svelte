@@ -3,7 +3,6 @@
 	import { navigating, page } from '$app/stores';
 	import ResponsiveDialog from '$lib/components/ResponsiveDialog.svelte';
 	import Quotes from '$lib/components/settings/Quotes.svelte';
-	import { Badge } from '$lib/components/ui/badge';
 	import Button from '$lib/components/ui/button/button.svelte';
 	import * as Card from '$lib/components/ui/card';
 	import { Input } from '$lib/components/ui/input';
@@ -555,14 +554,15 @@
 			</div>
 			{#each routines as routine (routine.name)}
 				{@const selected = useRoutine && routine.name === selectedRoutineName}
+				{@const muscleSummary = getMuscleGroups(routine).map(convertCamelCaseToNormal).filter(Boolean).join(' · ')}
 				<div
-					class={cn('flex flex-col rounded-lg border bg-card transition-colors', {
+					class={cn('flex min-w-0 flex-col rounded-lg border bg-card transition-colors', {
 						'border-primary ring-1 ring-primary': selected
 					})}
 					data-testid="routine-option-card"
 				>
 					<button
-						class={cn('flex w-full flex-col gap-2 p-4 text-left', {
+						class={cn('flex w-full min-w-0 flex-col gap-1 p-4 text-left', {
 							'pb-3': selected
 						})}
 						aria-checked={selected}
@@ -577,11 +577,17 @@
 							<span class="font-semibold">{routine.name}</span>
 							<span class="shrink-0 text-xs text-muted-foreground">{formatLastDone(routine.lastDoneAt)}</span>
 						</div>
-						<div class="flex flex-wrap gap-1">
-							{#each getMuscleGroups(routine) as muscleGroup}
-								<Badge variant="secondary">{convertCamelCaseToNormal(muscleGroup)}</Badge>
-							{/each}
-						</div>
+						{#if muscleSummary}
+							<span
+								class={cn(
+									'w-full min-w-0 text-xs text-muted-foreground',
+									selected ? 'whitespace-normal leading-relaxed [overflow-wrap:anywhere]' : 'truncate'
+								)}
+								data-testid="routine-card-muscles"
+							>
+								{muscleSummary}
+							</span>
+						{/if}
 					</button>
 					{#if selected}
 						{@render inlineStartControls(routine.weightUnit === 'ASK')}
