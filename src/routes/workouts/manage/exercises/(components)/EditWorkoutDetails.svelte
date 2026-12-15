@@ -22,7 +22,9 @@
 	// A past workout's time as a date, a start time and a length; it's still kept as a start and end
 	let details = $derived.by(() => {
 		const startedAt = new Date(workoutRunes.workoutData?.startedAt ?? Date.now());
-		const endedAt = new Date(workoutRunes.workoutData?.endedAt ?? startedAt);
+		// A new workout with a ticked set ends at its last one, as Save sends it: the summary shows that length
+		const lastSet = !pastWorkout ? workoutRunes.lastActivityAt : null;
+		const endedAt = new Date(lastSet ?? workoutRunes.workoutData?.endedAt ?? startedAt);
 		const bodyweight = workoutRunes.workoutData?.userBodyweight;
 		return {
 			startedAt,

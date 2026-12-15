@@ -64,7 +64,8 @@
 		fixMinutes = workoutMinutes(start, end);
 		fixOriginal = { start, end, date: fixDate, time: fixTime };
 		lengthEdited = false;
-		fixing = entry;
+		// As shown now: a tab that changes it meanwhile makes this dialog stale, and Save then changes nothing
+		fixing = $state.snapshot(entry) as OutboxEntry;
 		fixOpen = true;
 	}
 
@@ -82,10 +83,19 @@
 		const end = lengthEdited
 			? new Date(start.getTime() + Math.round(minutes) * 60000)
 			: new Date(fixOriginal.end.getTime() + (start.getTime() - fixOriginal.start.getTime()));
-		const clientId = fixing.clientId;
+		const opened = fixing;
 		fixOpen = false;
 		fixing = null;
-		if (!(await workoutOutbox.fixTimes(clientId, start, end))) toast.error("Couldn't change it on this phone");
+		const result = await workoutOutbox.fixTimes(opened, start, end);
+		if (result === 'gone') {
+			toast.error(
+				'This workout is no longer waiting on this phone (sent or discarded, maybe in another tab). Nothing was changed.'
+			);
+		} else if (result === 'changed') {
+			toast.error('This workout was changed in another tab. Nothing was saved: have a look and try again.');
+		} else if (result === 'storage') {
+			toast.error("Couldn't change it on this phone");
+		}
 	}
 
 	function askDiscard(entry: OutboxEntry) {
