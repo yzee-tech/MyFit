@@ -77,15 +77,19 @@ function createWorkoutOutbox() {
 	const mine = $derived(userId === null ? [] : all.filter((entry) => entry.userId === userId).sort(byStartedAt));
 
 	/** `quiet`: the caller says what was sent (Fix date and time, which speaks for its own workout) */
-	async function send(trigger: RunTrigger, quiet = false): Promise<{ sent: number; stillWaiting: number }> {
-		if (!browser || userId === null || sending) return { sent: 0, stillWaiting: mine.length };
+	async function send(
+		trigger: RunTrigger,
+		quiet = false
+	): Promise<{ sent: number; sentIds: string[]; stillWaiting: number }> {
+		if (!browser || userId === null || sending) return { sent: 0, sentIds: [], stillWaiting: mine.length };
 		// The timer and the "back online" nudges skip a phone that knows it has no connection
 		if (trigger !== 'manual' && trigger !== 'beforeStart' && navigator.onLine === false) {
-			return { sent: 0, stillWaiting: mine.length };
+			return { sent: 0, sentIds: [], stillWaiting: mine.length };
 		}
 		const account = userId;
 		sending = true;
 		let sent = 0;
+		let sentIds: string[] = [];
 		const outsideBlock: string[] = [];
 		try {
 			const run = () =>
@@ -114,6 +118,7 @@ function createWorkoutOutbox() {
 				? await navigator.locks.request('workoutOutbox', { ifAvailable: true }, async (lock) => (lock ? run() : null))
 				: await run();
 			sent = result?.sent ?? 0;
+			sentIds = result?.sentIds ?? [];
 		} finally {
 			sending = false;
 			load();
@@ -126,7 +131,7 @@ function createWorkoutOutbox() {
 			sentCount++;
 			await invalidate('workouts:all');
 		}
-		return { sent, stillWaiting: mine.filter((entry) => entry.state !== 'refused').length };
+		return { sent, sentIds, stillWaiting: mine.filter((entry) => entry.state !== 'refused').length };
 	}
 
 	return {
@@ -191,13 +196,14 @@ function createWorkoutOutbox() {
 		 * dialog showed it: under the lock the sender holds, the stored one must still be this account's, still
 		 * refused for its time, and unchanged since, or nothing is written or sent ("gone": sent or discarded,
 		 * maybe in another tab; "changed": another tab got there first; "storage": the phone wouldn't keep it). Written,
-		 * it is "sent" only if this workout left the list, else "queued": kept on the phone, to be sent later
+		 * it is "sent" only if the server acknowledged this workout, "queued" if it is still on the list to be sent later,
+		 * else "unconfirmed"
 		 */
 		async fixTimes(
 			opened: OutboxEntry,
 			startedAt: Date,
 			endedAt: Date
-		): Promise<'sent' | 'queued' | 'gone' | 'changed' | 'storage'> {
+		): Promise<'sent' | 'queued' | 'unconfirmed' | 'gone' | 'changed' | 'storage'> {
 			const account = userId;
 			if (!browser || account === null) return 'gone';
 			const write = (): 'ok' | 'gone' | 'changed' | 'storage' => {
@@ -235,12 +241,15 @@ function createWorkoutOutbox() {
 			const result = navigator.locks ? await navigator.locks.request('workoutOutbox', async () => write()) : write();
 			load();
 			if (result !== 'ok') return result;
-			// Said for this workout only: "sent" just when it left the list (others sent in the same go are counted apart)
-			const { sent } = await send('manual', true);
+			// Said for this workout only, from the server's answer: "sent" just when it acknowledged this one (saved, or
+			// already saved); still on the list, "queued"; gone with no acknowledgement (discarded in another tab, a
+			// sign-out), "unconfirmed": neither sent nor kept is claimed. Others sent in the same go are counted apart
+			const { sentIds } = await send('manual', true);
+			const acknowledged = sentIds.includes(opened.clientId);
 			const stillQueued = readOutbox(localStorage).entries.some((entry) => entry.clientId === opened.clientId);
-			const others = stillQueued ? sent : sent - 1;
+			const others = sentIds.filter((id) => id !== opened.clientId).length;
 			if (others > 0) toast.success(others === 1 ? '1 other workout sent' : `${others} other workouts sent`);
-			return stillQueued ? 'queued' : 'sent';
+			return acknowledged ? 'sent' : stillQueued ? 'queued' : 'unconfirmed';
 		},
 		discard(clientId: string) {
 			const next = readOutbox(localStorage).entries.filter((entry) => entry.clientId !== clientId);

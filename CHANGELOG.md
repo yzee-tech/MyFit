@@ -6,11 +6,13 @@ What changed in MyFit, newest first.
 
 ### Changed
 
-- After a new workout's start time is fixed, its summary now says **Tracked duration**. If that tracked end is after
-  now, a note says Save will end the workout now, so the saved length can be shorter.
-- After **Fix date and time** on a workout kept on your phone, the app now says **Saved on this phone. Not sent yet.**
-  when the correction is kept but the workout couldn't be sent yet. **Workout sent** only shows when that workout
-  was sent.
+- After a new workout's start time is fixed, its summary now says **Tracked duration**, with a note that Save goes by
+  the server's clock: the saved length can be shorter than tracked, and a start still ahead of the server's time saves
+  as 0 minutes.
+- After **Fix date and time** on a workout kept on your phone, **Workout sent** only shows when the server confirmed
+  that workout. If the correction is kept but the workout couldn't be sent yet, it says **Saved on this phone. Not sent
+  yet.** If the workout left the phone's list without being confirmed (for example, discarded in another tab), it says
+  so instead of claiming either.
 
 ## 2026-12-15: workouts can't be saved with a time in the future
 

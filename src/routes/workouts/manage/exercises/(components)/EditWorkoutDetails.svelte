@@ -34,9 +34,7 @@
 			minutes: workoutMinutes(startedAt, endedAt),
 			bodyweight: typeof bodyweight === 'number' ? roundWeight(fromKg(bodyweight, homeUnit)) : undefined,
 			// Saving refuses a time more than an hour ahead (a wrong date, a phone clock set wrong): said here first
-			ahead: timeTooFarAhead({ start: startedAt, end: pastWorkout ? endedAt : undefined }),
-			// A new workout's tracked end (its last ticked set, moved with a fixed start) can be after now
-			endsAfterNow: !pastWorkout && endedAt.getTime() > Date.now()
+			ahead: timeTooFarAhead({ start: startedAt, end: pastWorkout ? endedAt : undefined })
 		};
 	});
 
@@ -87,10 +85,11 @@
 					{#if !pastWorkout}Tracked duration{/if}
 					{formatWorkoutLength(details.startedAt, details.endedAt)}
 				</span>
-				{#if details.endsAfterNow}
-					<!-- The server ends a new workout no later than now (or its start): the saved length can be less -->
+				{#if !pastWorkout}
+					<!-- Save goes by the server's clock, not this phone's: told as a rule, never worked out from this clock -->
 					<span class="text-xs text-muted-foreground" data-testid="tracked-duration-note">
-						Its tracked end is after now, so Save ends it now: the saved length can be shorter.
+						Save goes by the server's clock: it ends the workout no later than the server's time, so the saved length
+						can be shorter than tracked. A start still ahead of the server's time saves as 0 minutes.
 					</span>
 				{/if}
 				<span class="text-muted-foreground">

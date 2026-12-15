@@ -1686,6 +1686,8 @@ test('a new workout refused for a start more than an hour ahead keeps its length
 	// Before Save, the summary shows the length Save will store: up to the last ticked set
 	await page.getByRole('button', { name: 'Done' }).click();
 	await expect(page.getByTestId('edit-workout-summary')).toContainText('45 min');
+	// The note is there whatever the phone's clock says: Save goes by the server's
+	await expect(page.getByTestId('tracked-duration-note')).toContainText("server's clock");
 	await saveWorkout(page);
 	const start = new Date(await page.evaluate((day) => new Date(`${day}T18:00`).toISOString(), yesterday));
 	const saved = await prisma.workout.findFirstOrThrow({ where: { userId: userData.userId, startedAt: start } });
@@ -1729,7 +1731,7 @@ test('a fixed start whose tracked end is still ahead: the preview says Save can 
 	await page.getByLabel('Start time').blur();
 	await page.getByRole('button', { name: 'Done' }).click();
 	await expect(page.getByTestId('edit-workout-summary')).toContainText('Tracked duration 45 min');
-	await expect(page.getByTestId('tracked-duration-note')).toContainText('Save ends it now');
+	await expect(page.getByTestId('tracked-duration-note')).toContainText("server's clock");
 
 	// Save ends it at the server's now: about the 15 minutes the note said, not the 45 tracked
 	await saveWorkout(page);
