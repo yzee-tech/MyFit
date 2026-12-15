@@ -137,8 +137,8 @@ export const stats = t.router({
 	 * lifetime totals and the milestone shelf. Reads all of the user's history, so the Profile asks once
 	 */
 	profileRecords: t.procedure
-		.input(z.strictObject({ utcOffsetMinutes: z.number().int().min(-840).max(840).optional() }).optional())
-		.query(({ ctx, input }) => fetchProfileRecords(ctx.userId, input?.utcOffsetMinutes)),
+		.input(z.strictObject({ timeZone: z.string().optional().catch(undefined) }).optional())
+		.query(({ ctx, input }) => fetchProfileRecords(ctx.userId, input?.timeZone)),
 
 	/**
 	 * The Stats overview for the last 7, 30 or 90 calendar days (against the same number before), the

@@ -46,8 +46,8 @@ export type ProfileGroup = {
 	exercises: ProfileExercise[];
 };
 
-/** An earned milestone and the workout that reached it (null if the walk of the workouts did not reach it) */
-export type ProfileEarnedMilestone = { threshold: number; workoutId: string | null };
+/** An earned milestone and the workout that reached it */
+export type ProfileEarnedMilestone = { threshold: number; workoutId: string };
 
 export type ProfileShelfEntry = { total: number; earned: ProfileEarnedMilestone[]; next: number };
 
@@ -76,6 +76,7 @@ export function buildProfileRecords(input: {
 	meta: ReadonlyMap<string, ProfileExerciseMeta>;
 	totals: { workouts: number; volumeKg: number; reps: number };
 	homeWeightUnit: WeightUnit;
+	/** From the same walk as `totals`, so every milestone up to a total has its workout */
 	milestoneWorkoutIds: Record<MilestoneType, ReadonlyMap<number, string>>;
 }): ProfileRecords {
 	const { rows, meta, totals, homeWeightUnit, milestoneWorkoutIds } = input;
@@ -128,7 +129,7 @@ export function buildProfileRecords(input: {
 		total,
 		earned: milestoneLadder(counter, total).map((threshold) => ({
 			threshold,
-			workoutId: milestoneWorkoutIds[counter].get(threshold) ?? null
+			workoutId: milestoneWorkoutIds[counter].get(threshold)!
 		})),
 		next: nextMilestone(counter, total)
 	});

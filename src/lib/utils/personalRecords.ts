@@ -349,15 +349,15 @@ function workoutVolumeKg(workout: PersonalRecordWorkout): number {
 }
 
 /**
- * The workout in which each milestone of each counter was first reached, walking the workouts oldest first
- * with the same totals and volume rounding as the reducer. A threshold crossed by none (the totals differ
- * from the walk by a rounding hair) is simply absent.
+ * One walk over the workouts, oldest first: the lifetime totals, and the workout in which each milestone of each
+ * counter was first reached (volume rounded in the home unit as the reducer does). Both come from the same
+ * workouts, so every milestone up to a total has its workout.
  */
-export function milestoneWorkoutIds(
+export function milestoneWalk(
 	workouts: readonly PersonalRecordWorkout[],
 	homeWeightUnit: WeightUnit
-): Record<MilestoneType, Map<number, string>> {
-	const found: Record<MilestoneType, Map<number, string>> = {
+): { totals: PriorLifetimeTotals; workoutIds: Record<MilestoneType, Map<number, string>> } {
+	const workoutIds: Record<MilestoneType, Map<number, string>> = {
 		workouts: new Map(),
 		volume: new Map(),
 		reps: new Map()
@@ -365,7 +365,7 @@ export function milestoneWorkoutIds(
 	const sorted = [...workouts].sort(
 		(a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime() || a.id.localeCompare(b.id)
 	);
-	const totals = { workouts: 0, volumeKg: 0, reps: 0 };
+	const totals: PriorLifetimeTotals = { workouts: 0, volumeKg: 0, reps: 0 };
 	// The next rung of each counter still to be reached: a workout only walks the rungs it crosses
 	const next: Record<MilestoneType, number> = {
 		workouts: nextMilestone('workouts', 0),
@@ -383,12 +383,24 @@ export function milestoneWorkoutIds(
 		};
 		for (const counter of MILESTONE_ORDER) {
 			while (next[counter] <= after[counter]) {
-				found[counter].set(next[counter], workout.id);
+				workoutIds[counter].set(next[counter], workout.id);
 				next[counter] = nextMilestone(counter, next[counter]);
 			}
 		}
 	}
-	return found;
+	return { totals, workoutIds };
+}
+
+/** Day keys (YYYY-MM-DD) in an IANA time zone, daylight saving included; an unknown or missing zone is UTC */
+export function dayKeyInTimeZone(timeZone: string | undefined): (date: Date) => string {
+	const options = { year: 'numeric', month: '2-digit', day: '2-digit' } as const;
+	let format: Intl.DateTimeFormat;
+	try {
+		format = new Intl.DateTimeFormat('en-CA', { ...options, timeZone: timeZone ?? 'UTC' });
+	} catch {
+		format = new Intl.DateTimeFormat('en-CA', { ...options, timeZone: 'UTC' });
+	}
+	return (date) => format.format(date);
 }
 
 /** Calendar YYYY-MM-DD at a client UTC offset (minutes from `Date.prototype.getTimezoneOffset()`) */
