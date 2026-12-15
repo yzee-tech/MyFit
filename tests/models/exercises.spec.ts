@@ -167,9 +167,19 @@ test('New exercise: all three measures to pick from, with the note full width be
 	// The note sits full width under the whole label + picker row, not squeezed next to the picker
 	const note = page.locator('#exercise-form-measure-note');
 	await expect(note).toBeVisible();
-	const noteBox = (await note.boundingBox())!;
-	const pickerBox = (await page.getByRole('radio', { name: 'Measured in time' }).boundingBox())!;
-	const labelBox = (await page.locator('#exercise-form-measure').boundingBox())!;
+	// The dialog slides and scales in for about 200 ms, moving everything in it by up to ~10 px: read the three
+	// positions in one go, at one instant, so the animation can't fall between them
+	const { noteBox, pickerBox, labelBox } = await page.evaluate(() => {
+		const box = (selector: string) => {
+			const { x, y, height } = document.querySelector(selector)!.getBoundingClientRect();
+			return { x, y, height };
+		};
+		return {
+			noteBox: box('#exercise-form-measure-note'),
+			pickerBox: box('[aria-label="Measured in time"]'),
+			labelBox: box('#exercise-form-measure')
+		};
+	});
 	expect(noteBox.y).toBeGreaterThanOrEqual(pickerBox.y + pickerBox.height - 1);
 	expect(Math.abs(noteBox.x - labelBox.x)).toBeLessThanOrEqual(4);
 	// Only the picker announces "How it's measured" and points to the note; the row around it must not repeat them
