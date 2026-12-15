@@ -232,6 +232,36 @@ export function repsMilestoneThresholdsCrossed(before: number, after: number): n
 	return highest;
 }
 
+// The ladders the crossing functions above climb, for the Profile's shelf. The lists must stay in step with them
+// (a test checks the highest rung at or below a total is what the crossing from nothing gives)
+const LADDERS: Record<MilestoneType, { fixed: readonly number[]; tailFrom: number; step: number }> = {
+	workouts: { fixed: [10, 25, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500], tailFrom: 600, step: 100 },
+	volume: { fixed: [10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000], tailFrom: 1_500_000, step: 500_000 },
+	reps: { fixed: [1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000], tailFrom: 150_000, step: 50_000 }
+};
+
+/** Every milestone of a counter at or below `upTo`, lowest first */
+export function milestoneLadder(counter: MilestoneType, upTo: number): number[] {
+	const { fixed, tailFrom, step } = LADDERS[counter];
+	const rungs = fixed.filter((threshold) => threshold <= upTo);
+	for (let threshold = tailFrom; threshold <= upTo; threshold += step) rungs.push(threshold);
+	return rungs;
+}
+
+/** The first milestone of a counter above `total` */
+export function nextMilestone(counter: MilestoneType, total: number): number {
+	const { fixed, tailFrom, step } = LADDERS[counter];
+	const rung = fixed.find((threshold) => threshold > total);
+	if (rung !== undefined) return rung;
+	if (total < tailFrom) return tailFrom;
+	return tailFrom + (Math.floor((total - tailFrom) / step) + 1) * step;
+}
+
+/** A lifetime volume in the home unit, rounded the one way every milestone is judged */
+export function lifetimeVolumeInUnit(volumeKg: number, unit: WeightUnit): number {
+	return roundWeight(fromKg(volumeKg, isLevelUnit(unit) ? 'KG' : unit));
+}
+
 type BestEntry = { value: number; at: string; dayKey: string };
 
 type ExerciseBests = {
@@ -316,6 +346,61 @@ function workoutVolumeKg(workout: PersonalRecordWorkout): number {
 		volume += getExerciseVolume(ex, workout.userBodyweight);
 	}
 	return volume;
+}
+
+/**
+ * One walk over the workouts, oldest first: the lifetime totals, and the workout in which each milestone of each
+ * counter was first reached (volume rounded in the home unit as the reducer does). Both come from the same
+ * workouts, so every milestone up to a total has its workout.
+ */
+export function milestoneWalk(
+	workouts: readonly PersonalRecordWorkout[],
+	homeWeightUnit: WeightUnit
+): { totals: PriorLifetimeTotals; workoutIds: Record<MilestoneType, Map<number, string>> } {
+	const workoutIds: Record<MilestoneType, Map<number, string>> = {
+		workouts: new Map(),
+		volume: new Map(),
+		reps: new Map()
+	};
+	const sorted = [...workouts].sort(
+		(a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime() || a.id.localeCompare(b.id)
+	);
+	const totals: PriorLifetimeTotals = { workouts: 0, volumeKg: 0, reps: 0 };
+	// The next rung of each counter still to be reached: a workout only walks the rungs it crosses
+	const next: Record<MilestoneType, number> = {
+		workouts: nextMilestone('workouts', 0),
+		volume: nextMilestone('volume', 0),
+		reps: nextMilestone('reps', 0)
+	};
+	for (const workout of sorted) {
+		totals.workouts += 1;
+		totals.volumeKg += workoutVolumeKg(workout);
+		totals.reps += workoutReps(workout);
+		const after = {
+			workouts: totals.workouts,
+			volume: lifetimeVolumeInUnit(totals.volumeKg, homeWeightUnit),
+			reps: totals.reps
+		};
+		for (const counter of MILESTONE_ORDER) {
+			while (next[counter] <= after[counter]) {
+				workoutIds[counter].set(next[counter], workout.id);
+				next[counter] = nextMilestone(counter, next[counter]);
+			}
+		}
+	}
+	return { totals, workoutIds };
+}
+
+/** Day keys (YYYY-MM-DD) in an IANA time zone, daylight saving included; an unknown or missing zone is UTC */
+export function dayKeyInTimeZone(timeZone: string | undefined): (date: Date) => string {
+	const options = { year: 'numeric', month: '2-digit', day: '2-digit' } as const;
+	let format: Intl.DateTimeFormat;
+	try {
+		format = new Intl.DateTimeFormat('en-CA', { ...options, timeZone: timeZone ?? 'UTC' });
+	} catch {
+		format = new Intl.DateTimeFormat('en-CA', { ...options, timeZone: 'UTC' });
+	}
+	return (date) => format.format(date);
 }
 
 /** Calendar YYYY-MM-DD at a client UTC offset (minutes from `Date.prototype.getTimezoneOffset()`) */
@@ -451,7 +536,7 @@ export function computePersonalRecords(
 	let totalReps = options.priorTotals?.reps ?? 0;
 
 	// Single conversion & rounding point for volume milestones so summing kg in SQL vs JS never drifts at a threshold
-	const volumeInHomeUnit = (kg: number) => roundWeight(fromKg(kg, homeUnit));
+	const volumeInHomeUnit = (kg: number) => lifetimeVolumeInUnit(kg, homeUnit);
 
 	// Highest milestone crossed inside the window per counter
 	const milestonesCrossed = new Map<

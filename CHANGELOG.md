@@ -2,6 +2,13 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-15: groundwork for your records on the Profile
+
+### Added
+
+- A new server query that collects every exercise's current personal records, grouped by muscle group, with your lifetime
+  totals and milestones. Nothing changes on screen yet: the Profile page will show them in a following update.
+
 ## 2026-12-13: inline workout start controls, Blank workout at the top, and clearer overdue block labels
 
 ### Changed
