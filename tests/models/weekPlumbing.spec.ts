@@ -12,6 +12,9 @@ test.use({ timezoneId: 'Asia/Shanghai', serviceWorkers: 'block' });
 // Started Oct 20 at 18:00 Shanghai: on Oct 27 at 09:00 there it is the 8th day, but under 168 hours
 const STARTED = shiftBlockDate('2026-10-20T10:00:00Z');
 const DAY_8 = shiftBlockDate('2026-10-27T01:00:00Z');
+// The dates keep the block 35 to 36 days old on the real clock: it needs 6 weeks, or the server pauses it as past
+// its plan whenever it checks (the block screen's check can land after the start date moves)
+const SIX_WEEKS = [3, 2, 2, 1, 0, -1];
 
 test('dashboard and start page: the 8th day of the block is Week 2, and the label follows the day when the app comes back to the front', async ({
 	page,
@@ -24,7 +27,10 @@ test('dashboard and start page: the 8th day of the block is Week 2, and the labe
 		where: { userId: userData.userId, name: 'MyMeso' },
 		orderBy: { id: 'desc' }
 	});
-	await prisma.mesocycle.update({ where: { id: block.id }, data: { startDate: STARTED, endDate: null } });
+	await prisma.mesocycle.update({
+		where: { id: block.id },
+		data: { startDate: STARTED, endDate: null, weeklyRIR: SIX_WEEKS }
+	});
 
 	await page.clock.install({ time: DAY_8 });
 	await page.goto('/dashboard');
@@ -77,7 +83,10 @@ test('an in-progress workout keeps its starting week after local midnight and re
 		where: { userId: userData.userId, name: 'MyMeso' },
 		orderBy: { id: 'desc' }
 	});
-	await prisma.mesocycle.update({ where: { id: block.id }, data: { startDate: STARTED, endDate: null } });
+	await prisma.mesocycle.update({
+		where: { id: block.id },
+		data: { startDate: STARTED, endDate: null, weeklyRIR: SIX_WEEKS }
+	});
 	// Last minute of day 7 in Shanghai: start in Week 1.
 	await page.clock.install({ time: shiftBlockDate('2026-10-26T15:59:00Z') });
 	await page.goto('/workouts/manage/start');

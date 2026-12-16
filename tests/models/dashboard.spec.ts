@@ -631,9 +631,12 @@ test.describe('Dashboard personal records card', () => {
 		const userId = userData.userId;
 		await createExercises(userId, ['Back squat']);
 		const squat = await prisma.exercise.findFirstOrThrow({ where: { userId, name: 'Back squat' } });
-		const midday = new Date();
-		midday.setHours(12, 0, 0, 0);
-		await page.clock.setFixedTime(midday);
+		// Noon today, or now if that's earlier: the queued workout starts before it, and the server refuses a start
+		// more than an hour past its own clock
+		const noon = new Date();
+		noon.setHours(12, 0, 0, 0);
+		const frozenAt = new Date(Math.min(noon.getTime(), Date.now()));
+		await page.clock.setFixedTime(frozenAt);
 
 		const squatWorkout = (startedAt: Date, load: number) =>
 			prisma.workout.create({
@@ -659,7 +662,7 @@ test.describe('Dashboard personal records card', () => {
 				}
 			});
 		const daysAgo = (n: number) => {
-			const d = new Date(midday);
+			const d = new Date(frozenAt);
 			d.setDate(d.getDate() - n);
 			return d;
 		};
@@ -669,9 +672,9 @@ test.describe('Dashboard personal records card', () => {
 		await squatWorkout(daysAgo(2), 105);
 
 		// The newer record waits in the phone's outbox (not in the database: otherwise both answers would be
-		// the same and the test couldn't tell old from new): 120 kg three hours before midday. Once it is
+		// the same and the test couldn't tell old from new): 120 kg three hours before then. Once it is
 		// sent, the newer answer is 8 records on 2 rows
-		const startedAt = new Date(midday.getTime() - 3 * 3600000).toISOString();
+		const startedAt = new Date(frozenAt.getTime() - 3 * 3600000).toISOString();
 		const clientId = createId();
 		const queued = {
 			clientId,
@@ -687,7 +690,7 @@ test.describe('Dashboard personal records card', () => {
 				timeZone: 'UTC',
 				workoutData: {
 					startedAt,
-					endedAt: new Date(midday.getTime() - 2 * 3600000).toISOString(),
+					endedAt: new Date(frozenAt.getTime() - 2 * 3600000).toISOString(),
 					routineName: null,
 					userBodyweight: 80,
 					countsForProgression: true
