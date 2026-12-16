@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/stores';
 	import Button from '$lib/components/ui/button/button.svelte';
@@ -39,7 +40,26 @@
 	let refusalIsOld = $derived(timesToFix !== null && refusedTimes !== timesKey());
 	// The id of a workout just kept on the phone: this page then says so, and has no workout left to show
 	let keptOnPhoneId: string | null = $state(null);
-	let sentFromPhone = $derived(keptOnPhoneId !== null && !workoutOutbox.has(keptOnPhoneId));
+	// What became of it. Gone from the list is not proof it was sent (another tab can discard it, signing out clears
+	// the list): "sent" when this tab's send was acknowledged, else only when the server has it under its id
+	type KeptStatus = 'waiting' | 'checking' | 'sent' | 'gone' | 'unknown';
+	let keptStatus = $state<KeptStatus>('waiting');
+	$effect(() => {
+		const id = keptOnPhoneId;
+		if (id === null || workoutOutbox.has(id)) return;
+		if (workoutOutbox.wasAcknowledged(id)) {
+			keptStatus = 'sent';
+			return;
+		}
+		if (untrack(() => keptStatus) !== 'waiting') return;
+		keptStatus = 'checking';
+		trpc()
+			.workouts.findById.query(id)
+			.then((workout) => (keptStatus = workout ? 'sent' : 'gone'))
+			.catch(() => (keptStatus = 'unknown'));
+	});
+	let sentFromPhone = $derived(keptStatus === 'sent');
+	let keptWaiting = $derived(keptOnPhoneId === null || workoutOutbox.has(keptOnPhoneId));
 	let workoutExercises = $derived(workoutRunes.workoutExercises ?? []);
 	// No workout here (the page was reloaded after the workout was kept on the phone, or the app was closed in
 	// between): nothing to show but where it is, and with nothing waiting either, a way back to the list
@@ -174,23 +194,36 @@
 </script>
 
 {#if showKept}
-	<H3>{sentFromPhone ? 'Workout sent' : 'Saved on this phone'}</H3>
+	<H3>
+		{#if sentFromPhone}Workout sent{:else if keptWaiting}Saved on this phone{:else if keptStatus === 'gone'}Not sent{:else}No
+			longer on this phone{/if}
+	</H3>
 	<div class="flex w-full flex-col gap-3 rounded-md border bg-card p-4" data-testid="saved-on-phone">
 		<p>
 			{#if sentFromPhone}
 				It reached your account.
-			{:else}
+			{:else if keptWaiting}
 				Your workout is kept on this phone and will be sent when you're back online. Open MyFit then to send it, or tap
 				Send now.
+			{:else if keptStatus === 'gone'}
+				This workout is no longer waiting on this phone, and it isn't in your account: it may have been discarded in
+				another tab. Check your Workouts list.
+			{:else if keptStatus === 'unknown'}
+				This workout is no longer waiting on this phone, and we couldn't check whether it reached your account. Look on
+				your Workouts list when you're back online.
+			{:else}
+				Checking whether it reached your account…
 			{/if}
 		</p>
 		<div class="grid grid-cols-2 gap-1">
-			{#if !sentFromPhone}
+			{#if keptWaiting && !sentFromPhone}
 				<Button disabled={workoutOutbox.sending} onclick={() => workoutOutbox.send('manual')} variant="secondary">
 					Send now
 				</Button>
 			{/if}
-			<Button class={sentFromPhone ? 'col-span-2' : ''} onclick={() => goto('/workouts')}>Back to workouts</Button>
+			<Button class={keptWaiting && !sentFromPhone ? '' : 'col-span-2'} onclick={() => goto('/workouts')}
+				>Back to workouts</Button
+			>
 		</div>
 	</div>
 {:else if !noWorkout}

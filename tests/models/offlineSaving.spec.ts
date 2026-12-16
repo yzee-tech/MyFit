@@ -139,6 +139,53 @@ test('saved with no connection: kept on the phone and said so, then sent once wh
 	await expect(page.getByRole('button', { name: 'Save as routine' })).toHaveCount(0);
 });
 
+/** Kept on the phone, with the app unable to send it: online again, but every send is refused on the way */
+async function keptAndStuck(page: Page, context: import('@playwright/test').BrowserContext) {
+	await finishPageWithOneSet(page);
+	await context.setOffline(true);
+	await press(page).click();
+	await expect(page.getByTestId('saved-on-phone')).toContainText('kept on this phone');
+	await page.route(CREATE, (route) => route.abort());
+	await context.setOffline(false);
+	return ((await outboxOf(page))[0] as { clientId: string }).clientId;
+}
+
+/** What another tab does to the waiting list (it sent or discarded the workout): the list is emptied and this tab hears of it */
+const emptiedInAnotherTab = (page: Page) =>
+	page.evaluate((key) => {
+		localStorage.setItem(key, '[]');
+		window.dispatchEvent(new StorageEvent('storage', { key }));
+	}, OUTBOX);
+
+test('kept on the phone, then discarded in another tab: the finish screen never says it was sent', async ({
+	page,
+	context,
+	userData
+}) => {
+	await keptAndStuck(page, context);
+	await emptiedInAnotherTab(page);
+	// Not acknowledged here and not in the account: it wasn't sent, and the screen says so
+	await expect(page.getByTestId('saved-on-phone')).toContainText("isn't in your account");
+	await expect(page.getByText('It reached your account')).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: 'Workout sent' })).toHaveCount(0);
+	expect(await savedWorkouts(userData.userId)).toHaveLength(0);
+});
+
+test('kept on the phone, then sent by another tab: the finish screen says it reached the account', async ({
+	page,
+	context,
+	userData
+}) => {
+	const clientId = await keptAndStuck(page, context);
+	// Another tab sent it: it is in the account under its own id, and gone from the list
+	await prisma.workout.create({
+		data: { id: clientId, userId: userData.userId, userBodyweight: 80, startedAt: new Date(), endedAt: new Date() }
+	});
+	await emptiedInAnotherTab(page);
+	await expect(page.getByRole('heading', { name: 'Workout sent' })).toBeVisible();
+	await expect(page.getByTestId('saved-on-phone')).toContainText('It reached your account');
+});
+
 test('the answer is lost on the way back: it is saved once, however many times it is sent', async ({
 	page,
 	userData

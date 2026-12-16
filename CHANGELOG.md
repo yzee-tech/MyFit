@@ -2,6 +2,15 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-16: the "Saved on this phone" screen no longer says "sent" for a discarded workout
+
+### Changed
+
+- After a workout is kept on your phone, its screen says **Workout sent** only when the server confirmed it: from this
+  tab's own send, or, if it was sent or removed elsewhere (another tab, signing out), by checking your account. If it
+  isn't in your account, the screen says it wasn't sent and may have been discarded; if your account can't be reached,
+  it says it couldn't check.
+
 ## 2026-12-15: honest length preview and send message when fixing a workout's time
 
 ### Changed

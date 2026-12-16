@@ -60,6 +60,9 @@ function createWorkoutOutbox() {
 	let sending = $state(false);
 	/** How many times workouts were sent since this page opened: a list of workouts reloads when it changes */
 	let sentCount = $state(0);
+	// The workouts this tab's sends had acknowledged by the server: a workout that leaves the list without one was
+	// discarded, cleared, or sent by another tab, which only the server can tell apart
+	let acknowledged: string[] = $state([]);
 	let signOutQuestionOpen = $state(false);
 	let unreadableNoticeShown = false;
 
@@ -119,6 +122,8 @@ function createWorkoutOutbox() {
 				: await run();
 			sent = result?.sent ?? 0;
 			sentIds = result?.sentIds ?? [];
+			// Before load() takes them off the list: a screen watching one sees the acknowledgement first
+			if (sentIds.length > 0) acknowledged = [...acknowledged, ...sentIds];
 		} finally {
 			sending = false;
 			load();
@@ -265,6 +270,10 @@ function createWorkoutOutbox() {
 			} catch {
 				return { copied: false, text };
 			}
+		},
+		/** Whether this tab's send of that workout was acknowledged by the server (saved, or already saved) */
+		wasAcknowledged(clientId: string) {
+			return acknowledged.includes(clientId);
 		},
 		has(clientId: string) {
 			return all.some((entry) => entry.clientId === clientId);
