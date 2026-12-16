@@ -198,33 +198,82 @@ test('kept on the phone, then its date refused when sent: the finish screen says
 	await expect(card.getByRole('button', { name: 'Send now' })).toHaveCount(0);
 });
 
-test('reloaded with a mixed queue: the finish screen tells the sendable workouts from the ones that need attention', async ({
+test('reloaded with a mixed queue: ready, waiting for sign-in and refused workouts are told apart', async ({
 	page,
 	userData
 }) => {
 	const sendable = waitingEntry(userData.userId);
+	const signIn = waitingEntry(userData.userId, { state: 'signIn', attempts: 1, lastError: 'Sign in to send it' });
 	const refused = waitingEntry(userData.userId, {
 		state: 'refused',
 		attempts: 1,
 		lastError: 'The workout is dated in the future',
 		fixTimes: true
 	});
-	await seedOutbox(page, [sendable, refused]);
-	// No answer from the server yet: the sendable one keeps waiting
-	await page.route(CREATE, (route) => route.abort());
+	await seedOutbox(page, [sendable, signIn, refused]);
+	// The server can't be reached at first; the sign-in one is refused for its sign-in whenever it is tried
+	let serverDown = true;
+	await page.route(CREATE, (route) => {
+		if (route.request().postData()?.includes(signIn.clientId)) {
+			return route.fulfill({
+				status: 401,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					error: { json: { message: 'Not logged in', code: -32001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } } }
+				})
+			});
+		}
+		return serverDown ? route.abort() : route.continue();
+	});
 	await page.goto('/workouts/manage/overview');
 	const card = page.getByTestId('saved-on-phone');
 	await expect(page.getByRole('heading', { name: 'Saved on this phone' })).toBeVisible();
 	await expect(card).toContainText("1 workout kept on this phone will be sent when you're back online");
+	await expect(card).toContainText('1 workout is waiting for sign-in');
 	await expect(card).toContainText('1 workout needs your attention');
 	await expect(card.getByRole('button', { name: 'Send now' })).toBeVisible();
-	// The server answers again: the sendable one goes, and the screen follows
-	await page.unroute(CREATE);
+	await expect(card.getByRole('link', { name: 'Sign in' })).toBeVisible();
+	// The server answers again: the ready one goes, and the screen follows (the others stay as they were)
+	serverDown = false;
 	await card.getByRole('button', { name: 'Send now' }).click();
-	await expect(page.getByRole('heading', { name: "Couldn't be sent" })).toBeVisible();
-	await expect(card).toContainText('1 workout on this phone needs your attention');
+	await expect(page.getByRole('heading', { name: 'Waiting for sign-in' })).toBeVisible();
+	await expect(card).toContainText('1 workout on this phone is waiting for sign-in');
+	await expect(card).toContainText('1 workout needs your attention');
 	await expect(card).not.toContainText("when you're back online");
 	await expect(card.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+	await expect(card.getByRole('link', { name: 'Sign in' })).toBeVisible();
+	expect(await savedWorkouts(userData.userId)).toHaveLength(1);
+});
+
+test('kept because the sign-in expired: it waits for sign-in, and signing in sends it once and clears the warning', async ({
+	page,
+	userData
+}) => {
+	await finishPageWithOneSet(page);
+	await page.route(CREATE, (route) =>
+		route.fulfill({
+			status: 401,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				error: { json: { message: 'Not logged in', code: -32001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } } }
+			})
+		})
+	);
+	await press(page).click();
+	const card = page.getByTestId('saved-on-phone');
+	await expect(page.getByRole('heading', { name: 'Waiting for sign-in' })).toBeVisible();
+	await expect(card).toContainText('Sign in so MyFit can retry');
+	await expect(card).not.toContainText(/when you're back online|fix or discard/);
+	await expect(card.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+	await expect(page.getByText("It will be sent when you're back online")).toHaveCount(0);
+	// The account is available again: signing in comes back here, and MyFit retries it
+	await page.unroute(CREATE);
+	await card.getByRole('link', { name: 'Sign in' }).click();
+	await page.waitForURL(/\/workouts\/manage\/overview/);
+	await expect.poll(async () => (await savedWorkouts(userData.userId)).length).toBe(1);
+	await expect.poll(() => outboxOf(page)).toEqual([]);
+	await expect(page.getByTestId('outbox-bar-text')).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: 'Waiting for sign-in' })).toHaveCount(0);
 	expect(await savedWorkouts(userData.userId)).toHaveLength(1);
 });
 

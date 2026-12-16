@@ -19,7 +19,8 @@
 	import EditWorkoutDetails from '../exercises/(components)/EditWorkoutDetails.svelte';
 	import Quotes from '$lib/components/settings/Quotes.svelte';
 	import { workoutOutbox, withTimeout } from '$lib/workoutOutbox.svelte';
-	import { classifyFailure, outboxLabel, type OutboxRequest } from '$lib/utils/outbox';
+	import { classifyFailure, outboxLabel, type OutboxRequest, type OutboxState } from '$lib/utils/outbox';
+	import { keptScreen, keptToast, queueScreen } from '$lib/utils/finishScreen';
 
 	let { data } = $props();
 
@@ -40,8 +41,9 @@
 	let refusalIsOld = $derived(timesToFix !== null && refusedTimes !== timesKey());
 	// The id of a workout just kept on the phone: this page then says so, and has no workout left to show
 	let keptOnPhoneId: string | null = $state(null);
-	// The toast that says it waits here: dismissed once it no longer does, so it never sits under another heading
+	// The toast that says what it waits for: dismissed once that changes, so it never sits under another heading
 	const KEPT_TOAST = 'kept-on-phone';
+	let keptToastState: OutboxState | null = null;
 	// What became of it. Gone from the list is not proof it was sent (another tab can discard it, signing out clears
 	// the list): "sent" when this tab's send was acknowledged, else only when the server has it under its id. Not
 	// found is no proof either way (another tab's send can still be on its way), so the screen then claims nothing
@@ -62,22 +64,29 @@
 			.then((workout) => (keptStatus = workout ? 'sent' : 'unconfirmed'))
 			.catch(() => (keptStatus = 'unconfirmed'));
 	});
-	let sentFromPhone = $derived(keptStatus === 'sent');
-	let keptWaiting = $derived(keptOnPhoneId === null || workoutOutbox.has(keptOnPhoneId));
-	// Still on the phone but refused when sent (its date, say): it won't be sent as it is, so the screen says why and
-	// how to fix it, and offers no Send now (the same workout would be refused again)
-	let keptRefused = $derived(workoutOutbox.refused.find((entry) => entry.clientId === keptOnPhoneId));
-	// Reloaded (or reopened), the page no longer knows which workout it kept: it tells the queue as it is, without
-	// guessing which one was this. A workout waiting to be sent goes by itself; a refused one, or one waiting for a
-	// sign-in, needs the person
-	let queueOnly = $derived(keptOnPhoneId === null);
-	let sendableCount = $derived(workoutOutbox.entries.filter((entry) => entry.state === 'waiting').length);
-	let attentionCount = $derived(workoutOutbox.entries.length - sendableCount);
-	const workouts = (count: number) => `${count} ${count === 1 ? 'workout' : 'workouts'}`;
-	let offerSend = $derived(queueOnly ? sendableCount > 0 : keptWaiting && !sentFromPhone && !keptRefused);
+	// Its entry, the active account's only (what the screen tells is limited to it)
+	let keptEntry = $derived(workoutOutbox.entries.find((entry) => entry.clientId === keptOnPhoneId));
 	$effect(() => {
-		if (keptRefused) toast.dismiss(KEPT_TOAST);
+		if (keptEntry && keptEntry.state !== keptToastState) toast.dismiss(KEPT_TOAST);
 	});
+	// What the screen says ($lib/utils/finishScreen has every case). Reloaded (or reopened), the page no longer knows
+	// which workout it kept: it tells the active account's list as it is, without guessing which one was this
+	let screen = $derived(
+		keptOnPhoneId === null
+			? queueScreen({
+					waiting: workoutOutbox.entries.filter((entry) => entry.state === 'waiting').length,
+					signIn: workoutOutbox.entries.filter((entry) => entry.state === 'signIn').length,
+					refused: workoutOutbox.entries.filter((entry) => entry.state === 'refused').length
+				})
+			: keptScreen({
+					confirmedSent: keptStatus === 'sent',
+					onPhone: workoutOutbox.has(keptOnPhoneId),
+					entry: keptEntry,
+					lookup: keptStatus === 'unconfirmed' ? 'unconfirmed' : 'checking'
+				})
+	);
+	// Signing in comes back here, where MyFit retries what waited for it
+	const SIGN_IN_HREF = `/login?redirectTo=${encodeURIComponent('/workouts/manage/overview')}`;
 	let workoutExercises = $derived(workoutRunes.workoutExercises ?? []);
 	// No workout here (the page was reloaded after the workout was kept on the phone, or the app was closed in
 	// between): nothing to show but where it is, and with nothing waiting either, a way back to the list
@@ -151,7 +160,8 @@
 		// needs the server, which a phone with no signal can't reach): it says where the workout is
 		keptOnPhoneId = clientId;
 		workoutRunes.resetStores();
-		toast.success("Saved on this phone. It will be sent when you're back online.", { id: KEPT_TOAST });
+		keptToastState = failure.kind;
+		toast.success(keptToast(failure.kind), { id: KEPT_TOAST });
 		return true;
 	}
 
@@ -212,48 +222,24 @@
 </script>
 
 {#if showKept}
-	<H3>
-		{#if queueOnly}{sendableCount > 0 ? 'Saved on this phone' : "Couldn't be sent"}{:else if sentFromPhone}Workout sent{:else if keptRefused}Couldn't
-			be sent{:else if keptWaiting}Saved on this phone{:else}No longer on this phone{/if}
-	</H3>
+	<H3>{screen.heading}</H3>
 	<div class="flex w-full flex-col gap-3 rounded-md border bg-card p-4" data-testid="saved-on-phone">
-		<p>
-			{#if queueOnly}
-				{#if sendableCount > 0}
-					{workouts(sendableCount)} kept on this phone will be sent when you're back online. Open MyFit then to send
-					{sendableCount === 1 ? 'it' : 'them'}, or tap Send now.
-				{/if}
-				{#if attentionCount > 0}
-					{sendableCount > 0 ? workouts(attentionCount) : `${workouts(attentionCount)} on this phone`}
-					{attentionCount === 1 ? 'needs' : 'need'} your attention: {attentionCount === 1 ? 'it' : 'they'} won't be sent
-					as {attentionCount === 1 ? 'it is' : 'they are'}. Open your Workouts list to fix or discard
-					{attentionCount === 1 ? 'it' : 'them'}.
-				{/if}
-			{:else if sentFromPhone}
-				It reached your account.
-			{:else if keptRefused}
-				{keptRefused.lastError ?? 'The server refused it.'}
-				{#if keptRefused.fixTimes}
-					It won't be sent until its date and time are fixed: on your Workouts list, tap Fix date and time.
-				{:else}
-					It won't be sent as it is. It stays on your Workouts list, where you can retry it or discard it.
-				{/if}
-			{:else if keptWaiting}
-				Your workout is kept on this phone and will be sent when you're back online. Open MyFit then to send it, or tap
-				Send now.
-			{:else if keptStatus === 'unconfirmed'}
-				This workout is no longer waiting on this phone. Check your Workouts list.
-			{:else}
-				Checking whether it reached your account…
-			{/if}
-		</p>
+		<p>{screen.lines.join(' ')}</p>
 		<div class="grid grid-cols-2 gap-1">
-			{#if offerSend}
+			{#if screen.sendNow}
 				<Button disabled={workoutOutbox.sending} onclick={() => workoutOutbox.send('manual')} variant="secondary">
 					Send now
 				</Button>
 			{/if}
-			<Button class={offerSend ? '' : 'col-span-2'} onclick={() => goto('/workouts')}>Back to workouts</Button>
+			{#if screen.signIn}
+				<!-- A full page load: already signed in (in another tab), the sign-in page comes straight back, and the app
+					opening retries what waited for the sign-in, as it does after signing in -->
+				<Button data-sveltekit-reload href={SIGN_IN_HREF} variant="secondary">Sign in</Button>
+			{/if}
+			<Button
+				class={Number(screen.sendNow) + Number(screen.signIn) === 1 ? '' : 'col-span-2'}
+				onclick={() => goto('/workouts')}>Back to workouts</Button
+			>
 		</div>
 	</div>
 {:else if !noWorkout}
