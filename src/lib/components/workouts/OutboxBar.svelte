@@ -23,6 +23,10 @@
 	let needsSignIn = $derived(waiting.some((entry) => entry.state === 'signIn'));
 	let late = $derived(waiting.some((entry) => waitedTooLong(entry)));
 	let onWorkoutsList = $derived($page.url.pathname === '/workouts');
+	// The finish screen offers Send now only for workouts ready to send (one waiting for sign-in has Sign in there),
+	// and the bar agrees with it
+	let onFinishScreen = $derived($page.url.pathname === '/workouts/manage/overview');
+	let offerSend = $derived(onFinishScreen ? waiting.some((entry) => entry.state === 'waiting') : waiting.length > 0);
 
 	onMount(() => {
 		// A workout that is already on the list but still in progress here (the app was closed in between): the list has it
@@ -93,7 +97,7 @@
 					{refused.length === 1 ? '1 workout couldn’t be sent' : `${refused.length} workouts couldn’t be sent`}
 				{/if}
 			</span>
-			{#if waiting.length > 0}
+			{#if offerSend}
 				<Button
 					disabled={workoutOutbox.sending}
 					data-testid="outbox-bar-send"
@@ -103,7 +107,7 @@
 				>
 					Send now
 				</Button>
-			{:else}
+			{:else if waiting.length === 0}
 				<Button href="/workouts" size="sm" variant="secondary">See it</Button>
 			{/if}
 		</div>

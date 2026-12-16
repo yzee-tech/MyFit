@@ -2,6 +2,21 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-16: the "Saved on this phone" screen says when a kept workout was refused or waits for sign-in
+
+### Changed
+
+- If a workout kept on your phone is refused by the server when it's sent (for example, its date is more than an hour
+  ahead), its screen now says **Couldn't be sent**, with the server's reason. For a date problem, it says to fix the
+  date and time from your Workouts list. It no longer says the workout will be sent when you're back online, and it
+  no longer offers Send now, which would be refused again.
+- A workout kept because your sign-in expired now says **Waiting for sign-in**, with a Sign in button that brings you
+  back to the screen, where MyFit retries it. It's no longer told it will be sent when you're back online, or to be
+  fixed or discarded. While nothing is ready to send, neither the screen nor the bar at the bottom offers Send now.
+- Reloaded or reopened, that screen no longer knows which workout it was, so it shows what is waiting on the phone for
+  your account: how many will be sent by themselves (with Send now), how many wait for sign-in (with Sign in), and how
+  many need fixing or discarding on the Workouts list. It follows the list as it changes.
+
 ## 2026-12-16: the "Saved on this phone" screen no longer says "sent" for a discarded workout
 
 ### Changed
