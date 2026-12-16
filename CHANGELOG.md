@@ -2,6 +2,15 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-16: the "Saved on this phone" screen says when a kept workout was refused
+
+### Changed
+
+- If a workout kept on your phone is refused by the server when it's sent (for example, its date is more than an hour
+  ahead), its screen now says **Couldn't be sent**, with the server's reason. For a date problem, it says to fix the
+  date and time from your Workouts list. It no longer says the workout will be sent when you're back online, and it
+  no longer offers Send now, which would be refused again.
+
 ## 2026-12-16: the "Saved on this phone" screen no longer says "sent" for a discarded workout
 
 ### Changed

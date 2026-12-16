@@ -157,6 +157,40 @@ const emptiedInAnotherTab = (page: Page) =>
 		window.dispatchEvent(new StorageEvent('storage', { key }));
 	}, OUTBOX);
 
+test('kept on the phone, then its date refused when sent: the finish screen says it was not sent and how to fix it', async ({
+	page,
+	context,
+	userData
+}) => {
+	await finishPageWithOneSet(page);
+	await context.setOffline(true);
+	await press(page).click();
+	await expect(page.getByTestId('saved-on-phone')).toContainText('kept on this phone');
+	const message =
+		"This workout's start time is more than an hour from now. Check its date and time, and your phone's clock, then try again.";
+	await page.route(CREATE, (route) =>
+		route.fulfill({
+			status: 422,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				error: {
+					json: { message, code: -32022, data: { code: 'UNPROCESSABLE_CONTENT', httpStatus: 422, futureTime: 'start' } }
+				}
+			})
+		})
+	);
+	await context.setOffline(false);
+	await expect.poll(async () => ((await outboxOf(page))[0] as { state?: string } | undefined)?.state).toBe('refused');
+	const card = page.getByTestId('saved-on-phone');
+	await expect(page.getByRole('heading', { name: "Couldn't be sent" })).toBeVisible();
+	await expect(card).toContainText(message);
+	await expect(card).toContainText('Fix date and time');
+	await expect(card).not.toContainText("when you're back online");
+	await expect(card.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+	await expect(page.getByText("Saved on this phone. It will be sent when you're back online.")).toHaveCount(0);
+	expect(await savedWorkouts(userData.userId)).toHaveLength(0);
+});
+
 test('kept on the phone, then gone from it unconfirmed (discarded, or another tab still sending): never "sent", never "not sent"', async ({
 	page,
 	context,

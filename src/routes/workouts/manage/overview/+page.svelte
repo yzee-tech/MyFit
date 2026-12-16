@@ -64,6 +64,13 @@
 	});
 	let sentFromPhone = $derived(keptStatus === 'sent');
 	let keptWaiting = $derived(keptOnPhoneId === null || workoutOutbox.has(keptOnPhoneId));
+	// Still on the phone but refused when sent (its date, say): it won't be sent as it is, so the screen says why and
+	// how to fix it, and offers no Send now (the same workout would be refused again)
+	let keptRefused = $derived(workoutOutbox.refused.find((entry) => entry.clientId === keptOnPhoneId));
+	let offerSend = $derived(keptWaiting && !sentFromPhone && !keptRefused);
+	$effect(() => {
+		if (keptRefused) toast.dismiss(KEPT_TOAST);
+	});
 	let workoutExercises = $derived(workoutRunes.workoutExercises ?? []);
 	// No workout here (the page was reloaded after the workout was kept on the phone, or the app was closed in
 	// between): nothing to show but where it is, and with nothing waiting either, a way back to the list
@@ -199,12 +206,20 @@
 
 {#if showKept}
 	<H3>
-		{#if sentFromPhone}Workout sent{:else if keptWaiting}Saved on this phone{:else}No longer on this phone{/if}
+		{#if sentFromPhone}Workout sent{:else if keptRefused}Couldn't be sent{:else if keptWaiting}Saved on this phone{:else}No
+			longer on this phone{/if}
 	</H3>
 	<div class="flex w-full flex-col gap-3 rounded-md border bg-card p-4" data-testid="saved-on-phone">
 		<p>
 			{#if sentFromPhone}
 				It reached your account.
+			{:else if keptRefused}
+				{keptRefused.lastError ?? 'The server refused it.'}
+				{#if keptRefused.fixTimes}
+					It won't be sent until its date and time are fixed: on your Workouts list, tap Fix date and time.
+				{:else}
+					It won't be sent as it is. It stays on your Workouts list, where you can retry it or discard it.
+				{/if}
 			{:else if keptWaiting}
 				Your workout is kept on this phone and will be sent when you're back online. Open MyFit then to send it, or tap
 				Send now.
@@ -215,14 +230,12 @@
 			{/if}
 		</p>
 		<div class="grid grid-cols-2 gap-1">
-			{#if keptWaiting && !sentFromPhone}
+			{#if offerSend}
 				<Button disabled={workoutOutbox.sending} onclick={() => workoutOutbox.send('manual')} variant="secondary">
 					Send now
 				</Button>
 			{/if}
-			<Button class={keptWaiting && !sentFromPhone ? '' : 'col-span-2'} onclick={() => goto('/workouts')}
-				>Back to workouts</Button
-			>
+			<Button class={offerSend ? '' : 'col-span-2'} onclick={() => goto('/workouts')}>Back to workouts</Button>
 		</div>
 	</div>
 {:else if !noWorkout}
