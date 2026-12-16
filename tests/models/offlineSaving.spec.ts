@@ -139,6 +139,77 @@ test('saved with no connection: kept on the phone and said so, then sent once wh
 	await expect(page.getByRole('button', { name: 'Save as routine' })).toHaveCount(0);
 });
 
+/** Kept on the phone, with the app unable to send it: online again, but every send is refused on the way */
+async function keptAndStuck(page: Page, context: import('@playwright/test').BrowserContext) {
+	await finishPageWithOneSet(page);
+	await context.setOffline(true);
+	await press(page).click();
+	await expect(page.getByTestId('saved-on-phone')).toContainText('kept on this phone');
+	await page.route(CREATE, (route) => route.abort());
+	await context.setOffline(false);
+	return ((await outboxOf(page))[0] as { clientId: string }).clientId;
+}
+
+/** What another tab does to the waiting list (it sent or discarded the workout): the list is emptied and this tab hears of it */
+const emptiedInAnotherTab = (page: Page) =>
+	page.evaluate((key) => {
+		localStorage.setItem(key, '[]');
+		window.dispatchEvent(new StorageEvent('storage', { key }));
+	}, OUTBOX);
+
+test('kept on the phone, then gone from it unconfirmed (discarded, or another tab still sending): never "sent", never "not sent"', async ({
+	page,
+	context,
+	userData
+}) => {
+	const clientId = await keptAndStuck(page, context);
+	// Another tab took it off the list: discarded, or its send is still on the way. The server doesn't have it yet
+	const checked = page.waitForResponse((response) => response.url().includes('findById'));
+	await emptiedInAnotherTab(page);
+	await checked;
+	const card = page.getByTestId('saved-on-phone');
+	await expect(page.getByRole('heading', { name: 'No longer on this phone' })).toBeVisible();
+	await expect(card).toContainText('Check your Workouts list');
+	// The toast from when it was kept says it waits here: gone with the workout, not under the new heading
+	await expect(page.getByText("Saved on this phone. It will be sent when you're back online.")).toHaveCount(0);
+	expect(await savedWorkouts(userData.userId)).toHaveLength(0);
+	// The other tab's send lands after the check: the screen claimed nothing it now contradicts
+	await prisma.workout.create({
+		data: { id: clientId, userId: userData.userId, userBodyweight: 80, startedAt: new Date(), endedAt: new Date() }
+	});
+	await expect(card).not.toContainText(/isn't in your account|Not sent|reached your account/);
+	await expect(page.getByRole('heading', { name: /Not sent|Workout sent/ })).toHaveCount(0);
+});
+
+test('kept on the phone, then gone from it: a lookup with no answer stops checking after the send timeout', async ({
+	page,
+	context
+}) => {
+	await page.clock.install();
+	await keptAndStuck(page, context);
+	await page.route(/findById/, () => {}); // never answered
+	await emptiedInAnotherTab(page);
+	const card = page.getByTestId('saved-on-phone');
+	await expect(card).toContainText('Checking whether it reached your account');
+	await page.clock.runFor(15000);
+	await expect(card).toContainText('Check your Workouts list');
+});
+
+test('kept on the phone, then sent by another tab: the finish screen says it reached the account', async ({
+	page,
+	context,
+	userData
+}) => {
+	const clientId = await keptAndStuck(page, context);
+	// Another tab sent it: it is in the account under its own id, and gone from the list
+	await prisma.workout.create({
+		data: { id: clientId, userId: userData.userId, userBodyweight: 80, startedAt: new Date(), endedAt: new Date() }
+	});
+	await emptiedInAnotherTab(page);
+	await expect(page.getByRole('heading', { name: 'Workout sent' })).toBeVisible();
+	await expect(page.getByTestId('saved-on-phone')).toContainText('It reached your account');
+});
+
 test('the answer is lost on the way back: it is saved once, however many times it is sent', async ({
 	page,
 	userData
