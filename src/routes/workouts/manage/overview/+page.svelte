@@ -67,7 +67,14 @@
 	// Still on the phone but refused when sent (its date, say): it won't be sent as it is, so the screen says why and
 	// how to fix it, and offers no Send now (the same workout would be refused again)
 	let keptRefused = $derived(workoutOutbox.refused.find((entry) => entry.clientId === keptOnPhoneId));
-	let offerSend = $derived(keptWaiting && !sentFromPhone && !keptRefused);
+	// Reloaded (or reopened), the page no longer knows which workout it kept: it tells the queue as it is, without
+	// guessing which one was this. A workout waiting to be sent goes by itself; a refused one, or one waiting for a
+	// sign-in, needs the person
+	let queueOnly = $derived(keptOnPhoneId === null);
+	let sendableCount = $derived(workoutOutbox.entries.filter((entry) => entry.state === 'waiting').length);
+	let attentionCount = $derived(workoutOutbox.entries.length - sendableCount);
+	const workouts = (count: number) => `${count} ${count === 1 ? 'workout' : 'workouts'}`;
+	let offerSend = $derived(queueOnly ? sendableCount > 0 : keptWaiting && !sentFromPhone && !keptRefused);
 	$effect(() => {
 		if (keptRefused) toast.dismiss(KEPT_TOAST);
 	});
@@ -206,12 +213,23 @@
 
 {#if showKept}
 	<H3>
-		{#if sentFromPhone}Workout sent{:else if keptRefused}Couldn't be sent{:else if keptWaiting}Saved on this phone{:else}No
-			longer on this phone{/if}
+		{#if queueOnly}{sendableCount > 0 ? 'Saved on this phone' : "Couldn't be sent"}{:else if sentFromPhone}Workout sent{:else if keptRefused}Couldn't
+			be sent{:else if keptWaiting}Saved on this phone{:else}No longer on this phone{/if}
 	</H3>
 	<div class="flex w-full flex-col gap-3 rounded-md border bg-card p-4" data-testid="saved-on-phone">
 		<p>
-			{#if sentFromPhone}
+			{#if queueOnly}
+				{#if sendableCount > 0}
+					{workouts(sendableCount)} kept on this phone will be sent when you're back online. Open MyFit then to send
+					{sendableCount === 1 ? 'it' : 'them'}, or tap Send now.
+				{/if}
+				{#if attentionCount > 0}
+					{sendableCount > 0 ? workouts(attentionCount) : `${workouts(attentionCount)} on this phone`}
+					{attentionCount === 1 ? 'needs' : 'need'} your attention: {attentionCount === 1 ? 'it' : 'they'} won't be sent
+					as {attentionCount === 1 ? 'it is' : 'they are'}. Open your Workouts list to fix or discard
+					{attentionCount === 1 ? 'it' : 'them'}.
+				{/if}
+			{:else if sentFromPhone}
 				It reached your account.
 			{:else if keptRefused}
 				{keptRefused.lastError ?? 'The server refused it.'}

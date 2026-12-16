@@ -189,6 +189,43 @@ test('kept on the phone, then its date refused when sent: the finish screen says
 	await expect(card.getByRole('button', { name: 'Send now' })).toHaveCount(0);
 	await expect(page.getByText("Saved on this phone. It will be sent when you're back online.")).toHaveCount(0);
 	expect(await savedWorkouts(userData.userId)).toHaveLength(0);
+	// Reloaded, the screen no longer knows which workout it was: it tells the queue as it is, and the only one left
+	// needs fixing, so nothing is promised and Send now is gone
+	await page.reload();
+	await expect(page.getByRole('heading', { name: "Couldn't be sent" })).toBeVisible();
+	await expect(card).toContainText('1 workout on this phone needs your attention');
+	await expect(card).not.toContainText("when you're back online");
+	await expect(card.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+});
+
+test('reloaded with a mixed queue: the finish screen tells the sendable workouts from the ones that need attention', async ({
+	page,
+	userData
+}) => {
+	const sendable = waitingEntry(userData.userId);
+	const refused = waitingEntry(userData.userId, {
+		state: 'refused',
+		attempts: 1,
+		lastError: 'The workout is dated in the future',
+		fixTimes: true
+	});
+	await seedOutbox(page, [sendable, refused]);
+	// No answer from the server yet: the sendable one keeps waiting
+	await page.route(CREATE, (route) => route.abort());
+	await page.goto('/workouts/manage/overview');
+	const card = page.getByTestId('saved-on-phone');
+	await expect(page.getByRole('heading', { name: 'Saved on this phone' })).toBeVisible();
+	await expect(card).toContainText("1 workout kept on this phone will be sent when you're back online");
+	await expect(card).toContainText('1 workout needs your attention');
+	await expect(card.getByRole('button', { name: 'Send now' })).toBeVisible();
+	// The server answers again: the sendable one goes, and the screen follows
+	await page.unroute(CREATE);
+	await card.getByRole('button', { name: 'Send now' }).click();
+	await expect(page.getByRole('heading', { name: "Couldn't be sent" })).toBeVisible();
+	await expect(card).toContainText('1 workout on this phone needs your attention');
+	await expect(card).not.toContainText("when you're back online");
+	await expect(card.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+	expect(await savedWorkouts(userData.userId)).toHaveLength(1);
 });
 
 test('kept on the phone, then gone from it unconfirmed (discarded, or another tab still sending): never "sent", never "not sent"', async ({

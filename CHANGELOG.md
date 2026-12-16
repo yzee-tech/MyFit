@@ -10,6 +10,9 @@ What changed in MyFit, newest first.
   ahead), its screen now says **Couldn't be sent**, with the server's reason. For a date problem, it says to fix the
   date and time from your Workouts list. It no longer says the workout will be sent when you're back online, and it
   no longer offers Send now, which would be refused again.
+- Reloaded or reopened, that screen no longer knows which workout it was, so it shows what is waiting on the phone:
+  how many will be sent by themselves, and how many need your attention on the Workouts list (refused, or waiting for
+  you to sign in). Send now shows only while some can be sent, and the screen follows the queue as it changes.
 
 ## 2026-12-16: the "Saved on this phone" screen no longer says "sent" for a discarded workout
 
