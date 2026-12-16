@@ -232,6 +232,7 @@ test('reloaded with a mixed queue: ready, waiting for sign-in and refused workou
 	await expect(card).toContainText('1 workout is waiting for sign-in');
 	await expect(card).toContainText('1 workout needs your attention');
 	await expect(card.getByRole('button', { name: 'Send now' })).toBeVisible();
+	await expect(page.getByTestId('outbox-bar-send')).toBeVisible();
 	await expect(card.getByRole('link', { name: 'Sign in' })).toBeVisible();
 	// The server answers again: the ready one goes, and the screen follows (the others stay as they were)
 	serverDown = false;
@@ -240,7 +241,8 @@ test('reloaded with a mixed queue: ready, waiting for sign-in and refused workou
 	await expect(card).toContainText('1 workout on this phone is waiting for sign-in');
 	await expect(card).toContainText('1 workout needs your attention');
 	await expect(card).not.toContainText("when you're back online");
-	await expect(card.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+	// Nothing ready is left: no Send now anywhere on the screen, the bar at the bottom included
+	await expect(page.getByRole('button', { name: 'Send now' })).toHaveCount(0);
 	await expect(card.getByRole('link', { name: 'Sign in' })).toBeVisible();
 	expect(await savedWorkouts(userData.userId)).toHaveLength(1);
 });
@@ -263,9 +265,11 @@ test('kept because the sign-in expired: it waits for sign-in, and signing in sen
 	const card = page.getByTestId('saved-on-phone');
 	await expect(page.getByRole('heading', { name: 'Waiting for sign-in' })).toBeVisible();
 	await expect(card).toContainText('Sign in so MyFit can retry');
-	await expect(card).not.toContainText(/when you're back online|fix or discard/);
-	await expect(card.getByRole('button', { name: 'Send now' })).toHaveCount(0);
-	await expect(page.getByText("It will be sent when you're back online")).toHaveCount(0);
+	// Signing in only lets MyFit try again (the server can still refuse it), so nothing promises it will be sent
+	await expect(card).not.toContainText(/when you're back online|fix or discard|will be sent|once you're signed in/);
+	await expect(page.getByText(/will be sent|can send it/)).toHaveCount(0);
+	// Nothing is ready to send: no Send now on the screen, the bar at the bottom included
+	await expect(page.getByRole('button', { name: 'Send now' })).toHaveCount(0);
 	// The account is available again: signing in comes back here, and MyFit retries it
 	await page.unroute(CREATE);
 	await card.getByRole('link', { name: 'Sign in' }).click();
@@ -275,6 +279,40 @@ test('kept because the sign-in expired: it waits for sign-in, and signing in sen
 	await expect(page.getByTestId('outbox-bar-text')).toHaveCount(0);
 	await expect(page.getByRole('heading', { name: 'Waiting for sign-in' })).toHaveCount(0);
 	expect(await savedWorkouts(userData.userId)).toHaveLength(1);
+});
+
+test('kept because the sign-in expired, then refused for its date after signing in: card and bar both say it was not sent', async ({
+	page,
+	userData
+}) => {
+	await finishPageWithOneSet(page);
+	const fail = (status: number, json: Record<string, unknown>) =>
+		page.route(CREATE, (route) =>
+			route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ error: { json } }) })
+		);
+	await fail(401, { message: 'Not logged in', code: -32001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } });
+	await press(page).click();
+	const card = page.getByTestId('saved-on-phone');
+	await expect(page.getByRole('heading', { name: 'Waiting for sign-in' })).toBeVisible();
+	// Signed in again, the retry is refused for its date
+	await page.unroute(CREATE);
+	const message =
+		"This workout's start time is more than an hour from now. Check its date and time, and your phone's clock, then try again.";
+	await fail(422, {
+		message,
+		code: -32022,
+		data: { code: 'UNPROCESSABLE_CONTENT', httpStatus: 422, futureTime: 'start' }
+	});
+	await card.getByRole('link', { name: 'Sign in' }).click();
+	await page.waitForURL(/\/workouts\/manage\/overview/);
+	await expect.poll(async () => ((await outboxOf(page))[0] as { state?: string } | undefined)?.state).toBe('refused');
+	await expect(page.getByRole('heading', { name: "Couldn't be sent" })).toBeVisible();
+	await expect(card).toContainText('1 workout on this phone needs your attention');
+	await expect(card).not.toContainText(/sign-in|back online/);
+	await expect(card.getByRole('link', { name: 'Sign in' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+	await expect(page.getByTestId('outbox-bar-text')).toContainText('1 workout couldn’t be sent');
+	expect(await savedWorkouts(userData.userId)).toHaveLength(0);
 });
 
 test('kept on the phone, then gone from it unconfirmed (discarded, or another tab still sending): never "sent", never "not sent"', async ({

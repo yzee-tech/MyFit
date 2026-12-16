@@ -71,6 +71,10 @@ test('the workout it knows: each state has its heading, its words and only the b
 	}
 	// Only a ready workout is promised to go by itself; a refused one is the only one told to fix or discard
 	expect(keptScreen(kept({ entry: entry('signIn') })).lines.join(' ')).not.toMatch(/back online|discard|Fix date/);
+	// Signing in only lets MyFit try again: the server can still refuse it, so nothing promises it will be sent
+	expect(keptScreen(kept({ entry: entry('signIn') })).lines.join(' ')).not.toMatch(
+		/will be sent|once you're signed in/
+	);
 });
 
 test('the queue after a reload: every mix of ready, sign-in and refused, with no workout singled out', () => {
@@ -108,5 +112,5 @@ test('the queue after a reload: every mix of ready, sign-in and refused, with no
 
 test('the toast when it is kept says what it waits for', () => {
 	expect(keptToast('waiting')).toBe("Saved on this phone. It will be sent when you're back online.");
-	expect(keptToast('signIn')).toBe('Saved on this phone. Sign in so MyFit can send it.');
+	expect(keptToast('signIn')).toBe('Saved on this phone. Sign in so MyFit can retry.');
 });

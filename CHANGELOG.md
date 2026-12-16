@@ -11,8 +11,8 @@ What changed in MyFit, newest first.
   date and time from your Workouts list. It no longer says the workout will be sent when you're back online, and it
   no longer offers Send now, which would be refused again.
 - A workout kept because your sign-in expired now says **Waiting for sign-in**, with a Sign in button that brings you
-  back to the screen, where MyFit retries it. It's no longer told to be sent when you're back online, or to be fixed or
-  discarded: it is sent once you're signed in.
+  back to the screen, where MyFit retries it. It's no longer told it will be sent when you're back online, or to be
+  fixed or discarded. While nothing is ready to send, neither the screen nor the bar at the bottom offers Send now.
 - Reloaded or reopened, that screen no longer knows which workout it was, so it shows what is waiting on the phone for
   your account: how many will be sent by themselves (with Send now), how many wait for sign-in (with Sign in), and how
   many need fixing or discarding on the Workouts list. It follows the list as it changes.

@@ -4,7 +4,7 @@ import type { OutboxState } from './outbox';
  * What the finish screen says after a workout is kept on the phone, from the phone's waiting list as it is. One table
  * for every case, so the words never promise what the list won't do:
  * - waiting: sent by itself (when the app opens, comes back online or to the front, every minute, or Send now)
- * - signIn: sent by itself once signed in (any of those but the minute's timer), so it asks for a sign-in
+ * - signIn: tried again by itself once signed in (any of those but the minute's timer), so it asks for a sign-in
  * - refused: never sent as it is: fix the date and time, retry or discard it on the Workouts list
  */
 export type FinishScreen = {
@@ -31,7 +31,8 @@ export type KeptWorkout = {
 /** The active account's waiting list, by state: what the screen shows once it no longer knows its workout */
 export type QueueCounts = { waiting: number; signIn: number; refused: number };
 
-const SIGN_IN_LINE = "Sign in so MyFit can retry: it will be sent once you're signed in.";
+// Signing in only lets MyFit try again: the server can still refuse it (its date, say), so nothing promises it is sent
+const SIGN_IN_LINE = 'Sign in so MyFit can retry.';
 
 export function keptScreen(kept: KeptWorkout): FinishScreen {
 	const none = { sendNow: false, signIn: false };
@@ -111,6 +112,6 @@ export function queueScreen({ waiting, signIn, refused }: QueueCounts): FinishSc
 /** The toast when a workout is put on the list: what it waits for */
 export function keptToast(state: OutboxState): string {
 	return state === 'signIn'
-		? 'Saved on this phone. Sign in so MyFit can send it.'
+		? 'Saved on this phone. Sign in so MyFit can retry.'
 		: "Saved on this phone. It will be sent when you're back online.";
 }
