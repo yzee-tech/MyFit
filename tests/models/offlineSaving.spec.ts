@@ -170,6 +170,8 @@ test('kept on the phone, then gone from it unconfirmed (discarded, or another ta
 	const card = page.getByTestId('saved-on-phone');
 	await expect(page.getByRole('heading', { name: 'No longer on this phone' })).toBeVisible();
 	await expect(card).toContainText('Check your Workouts list');
+	// The toast from when it was kept says it waits here: gone with the workout, not under the new heading
+	await expect(page.getByText("Saved on this phone. It will be sent when you're back online.")).toHaveCount(0);
 	expect(await savedWorkouts(userData.userId)).toHaveLength(0);
 	// The other tab's send lands after the check: the screen claimed nothing it now contradicts
 	await prisma.workout.create({
@@ -177,6 +179,20 @@ test('kept on the phone, then gone from it unconfirmed (discarded, or another ta
 	});
 	await expect(card).not.toContainText(/isn't in your account|Not sent|reached your account/);
 	await expect(page.getByRole('heading', { name: /Not sent|Workout sent/ })).toHaveCount(0);
+});
+
+test('kept on the phone, then gone from it: a lookup with no answer stops checking after the send timeout', async ({
+	page,
+	context
+}) => {
+	await page.clock.install();
+	await keptAndStuck(page, context);
+	await page.route(/findById/, () => {}); // never answered
+	await emptiedInAnotherTab(page);
+	const card = page.getByTestId('saved-on-phone');
+	await expect(card).toContainText('Checking whether it reached your account');
+	await page.clock.runFor(15000);
+	await expect(card).toContainText('Check your Workouts list');
 });
 
 test('kept on the phone, then sent by another tab: the finish screen says it reached the account', async ({

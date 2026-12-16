@@ -40,6 +40,8 @@
 	let refusalIsOld = $derived(timesToFix !== null && refusedTimes !== timesKey());
 	// The id of a workout just kept on the phone: this page then says so, and has no workout left to show
 	let keptOnPhoneId: string | null = $state(null);
+	// The toast that says it waits here: dismissed once it no longer does, so it never sits under another heading
+	const KEPT_TOAST = 'kept-on-phone';
 	// What became of it. Gone from the list is not proof it was sent (another tab can discard it, signing out clears
 	// the list): "sent" when this tab's send was acknowledged, else only when the server has it under its id. Not
 	// found is no proof either way (another tab's send can still be on its way), so the screen then claims nothing
@@ -48,14 +50,15 @@
 	$effect(() => {
 		const id = keptOnPhoneId;
 		if (id === null || workoutOutbox.has(id)) return;
+		toast.dismiss(KEPT_TOAST);
 		if (workoutOutbox.wasAcknowledged(id)) {
 			keptStatus = 'sent';
 			return;
 		}
 		if (untrack(() => keptStatus) !== 'waiting') return;
 		keptStatus = 'checking';
-		trpc()
-			.workouts.findById.query(id)
+		// No answer by the send timeout counts as no answer, so the screen never stays on Checking
+		withTimeout(trpc().workouts.findById.query(id))
 			.then((workout) => (keptStatus = workout ? 'sent' : 'unconfirmed'))
 			.catch(() => (keptStatus = 'unconfirmed'));
 	});
@@ -134,7 +137,7 @@
 		// needs the server, which a phone with no signal can't reach): it says where the workout is
 		keptOnPhoneId = clientId;
 		workoutRunes.resetStores();
-		toast.success("Saved on this phone. It will be sent when you're back online.");
+		toast.success("Saved on this phone. It will be sent when you're back online.", { id: KEPT_TOAST });
 		return true;
 	}
 
