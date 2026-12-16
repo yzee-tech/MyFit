@@ -157,18 +157,26 @@ const emptiedInAnotherTab = (page: Page) =>
 		window.dispatchEvent(new StorageEvent('storage', { key }));
 	}, OUTBOX);
 
-test('kept on the phone, then discarded in another tab: the finish screen never says it was sent', async ({
+test('kept on the phone, then gone from it unconfirmed (discarded, or another tab still sending): never "sent", never "not sent"', async ({
 	page,
 	context,
 	userData
 }) => {
-	await keptAndStuck(page, context);
+	const clientId = await keptAndStuck(page, context);
+	// Another tab took it off the list: discarded, or its send is still on the way. The server doesn't have it yet
+	const checked = page.waitForResponse((response) => response.url().includes('findById'));
 	await emptiedInAnotherTab(page);
-	// Not acknowledged here and not in the account: it wasn't sent, and the screen says so
-	await expect(page.getByTestId('saved-on-phone')).toContainText("isn't in your account");
-	await expect(page.getByText('It reached your account')).toHaveCount(0);
-	await expect(page.getByRole('heading', { name: 'Workout sent' })).toHaveCount(0);
+	await checked;
+	const card = page.getByTestId('saved-on-phone');
+	await expect(page.getByRole('heading', { name: 'No longer on this phone' })).toBeVisible();
+	await expect(card).toContainText('Check your Workouts list');
 	expect(await savedWorkouts(userData.userId)).toHaveLength(0);
+	// The other tab's send lands after the check: the screen claimed nothing it now contradicts
+	await prisma.workout.create({
+		data: { id: clientId, userId: userData.userId, userBodyweight: 80, startedAt: new Date(), endedAt: new Date() }
+	});
+	await expect(card).not.toContainText(/isn't in your account|Not sent|reached your account/);
+	await expect(page.getByRole('heading', { name: /Not sent|Workout sent/ })).toHaveCount(0);
 });
 
 test('kept on the phone, then sent by another tab: the finish screen says it reached the account', async ({
