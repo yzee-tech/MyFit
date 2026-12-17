@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '../fixtures';
+import { test, expect, type Locator, type Page } from '../fixtures';
 import { PrismaClient } from '@prisma/client';
 import { mesocycleDefaults, seedTemplateSplitAndMeso } from '../support/blocks';
 import {
@@ -40,6 +40,17 @@ async function savedWorkoutDateString(userId: string, routineName?: string) {
 		})
 		.toBe(true);
 	return listDate(startedAt!);
+}
+
+/**
+ * The routine picker's "Done today" for a routine just saved, or "Done yesterday" if the run crossed midnight since:
+ * worked out from the saved workout's own date, again on each try, so a midnight between the save and the look lands
+ */
+async function expectLastDone(locator: Locator, userId: string, routineName: string, prefix = '') {
+	await expect(async () => {
+		const savedToday = (await savedWorkoutDateString(userId, routineName)) === listDate(new Date());
+		await expect(locator).toContainText(`${prefix}Done ${savedToday ? 'today' : 'yesterday'}`, { timeout: 1000 });
+	}).toPass({ timeout: 10000 });
 }
 
 /**
@@ -343,7 +354,7 @@ test('progression carries over between routines that share an exercise', async (
 
 	// Legs B also has calf raises: its suggestion starts from the Legs A session
 	await page.getByLabel('create-workout').click();
-	await expect(page.getByRole('main')).toContainText('Legs A Done today');
+	await expectLastDone(page.getByRole('main'), userData.userId, 'Legs A', 'Legs A ');
 	await pickRoutine(page, 'Legs B');
 	await page.getByRole('button', { name: 'Next' }).click();
 	await expectBox(page.locator('[id="Calf\\ raises-set-1-load"]'), '50');
@@ -412,10 +423,7 @@ test('edit a workout, then delete it', async ({ page, userData }) => {
 	// Deleting it makes Pull A "Not done yet" again
 	await page.goto('/workouts');
 	await page.getByLabel('create-workout').click();
-	// "today" unless the run crossed midnight since it was saved
-	const doneDay =
-		(await savedWorkoutDateString(userData.userId, 'Pull A')) === listDate(new Date()) ? 'today' : 'yesterday';
-	await expect(page.getByRole('main')).toContainText(`Pull A Done ${doneDay}`);
+	await expectLastDone(page.getByRole('main'), userData.userId, 'Pull A', 'Pull A ');
 	await page.getByRole('link', { name: 'Workouts' }).click();
 	await page
 		.getByRole('link', { name: new RegExp(`^${await savedWorkoutDateString(userData.userId, 'Pull A')}.* Pull A`) })
@@ -1398,7 +1406,7 @@ test('no mesocycle: pick a routine from My routines, suggestions from last time,
 	// The list shows the routine and the length; the routine was done today
 	await expect(page.getByRole('link', { name: /Pull A/ })).toContainText(/\d+ min/);
 	await page.getByLabel('create-workout').click();
-	await expect(page.getByRole('radio', { name: /^Pull A/ })).toContainText('Done today');
+	await expectLastDone(page.getByRole('radio', { name: /^Pull A/ }), userData.userId, 'Pull A');
 });
 
 test('workout panel: a nudge after 2 hours, it ends at the last tick', async ({ page, userData }) => {
