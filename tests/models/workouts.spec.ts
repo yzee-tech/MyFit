@@ -508,10 +508,13 @@ test('welcome back after a break: repeat last numbers, easier', async ({ page, u
 	await logBarbellRowsInPullA(page);
 
 	// Pretend that workout was 10 days ago: 10 calendar days, as the banner counts them (240 hours is 9 or 11 days
-	// around a clock change)
-	const tenDaysAgo = new Date();
+	// around a clock change). One clock for both: the browser's date is pinned to the moment the workout is dated
+	// from, so a midnight between the seed and the read can't make it 11
+	const seededAt = new Date();
+	const tenDaysAgo = new Date(seededAt);
 	tenDaysAgo.setDate(tenDaysAgo.getDate() - 10);
 	await prisma.workout.updateMany({ where: { userId: userData.userId }, data: { startedAt: tenDaysAgo } });
+	await page.clock.setFixedTime(seededAt);
 	await page.getByLabel('create-workout').click();
 	await expect(page.getByRole('main')).toContainText("Welcome back: take it easy today It's been 10 days");
 	await pickRoutine(page, 'Pull A');
