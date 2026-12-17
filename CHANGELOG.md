@@ -2,6 +2,15 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-17: workout tests no longer fail around midnight or a clock change
+
+### Tests
+
+- No change you can see in the app. Three workout tests checked the right thing at the wrong time: one counted 10 days
+  as 240 hours, which is 9 or 11 calendar days around a daylight-saving change, and two looked for a just-saved
+  workout under the clock's date, which is the next day if the run passes midnight in between. They now use the
+  workout's own date and count calendar days, as the app does.
+
 ## 2026-12-17: faster setup in more tests
 
 ### Tests

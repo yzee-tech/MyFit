@@ -18,8 +18,28 @@ import {
 
 const prisma = new PrismaClient();
 
-function getTodaysDateString() {
-	return new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+/** A date as the Workouts list shows it (in this machine's time zone, which the browser shares) */
+function listDate(date: Date) {
+	return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/**
+ * The list date of the person's latest saved workout (of a routine, if named): the workout's own date, not the clock's,
+ * so a run that crosses midnight between saving and looking still finds it. Waits for the save to land
+ */
+async function savedWorkoutDateString(userId: string, routineName?: string) {
+	let startedAt: Date | undefined;
+	await expect
+		.poll(async () => {
+			const latest = await prisma.workout.findFirst({
+				where: { userId, ...(routineName ? { routineName } : {}) },
+				orderBy: { startedAt: 'desc' }
+			});
+			startedAt = latest?.startedAt;
+			return Boolean(latest);
+		})
+		.toBe(true);
+	return listDate(startedAt!);
 }
 
 /**
@@ -58,7 +78,7 @@ test('create workout', async ({ page, userData }) => {
 	await page.getByRole('button', { name: 'Next' }).click();
 	await page.getByRole('button', { name: 'Save' }).click();
 	await expect(page.getByRole('status')).toContainText('Workout created successfully');
-	await page.getByRole('link', { name: `${getTodaysDateString()}` }).click();
+	await page.getByRole('link', { name: await savedWorkoutDateString(userData.userId) }).click();
 	await expect(page.getByRole('tabpanel')).toContainText(
 		/Mesocycle No mesocycle (Morning|Noon|Afternoon|Evening) workout User bodyweight 100 kg/
 	);
@@ -188,7 +208,7 @@ test('create workout with all set types', async ({ page, userData }) => {
 	await expectSetsFitPhone(page);
 	await page.getByRole('button', { name: 'Next' }).click();
 	await page.getByRole('button', { name: 'Save' }).click();
-	await page.getByRole('link', { name: `${getTodaysDateString()}` }).click();
+	await page.getByRole('link', { name: await savedWorkoutDateString(userData.userId) }).click();
 	await expect(page.getByRole('tabpanel')).toContainText(
 		/Mesocycle No mesocycle (Morning|Noon|Afternoon|Evening) workout User bodyweight 100 kg/
 	);
@@ -262,7 +282,9 @@ test('create a workout with active mesocycle', async ({ page, userData }) => {
 	await page.getByRole('button', { name: 'Next' }).click();
 	await page.getByRole('button', { name: 'Save' }).click();
 	await expect(page.getByRole('status')).toContainText('Workout created successfully');
-	await page.getByRole('link', { name: new RegExp(`^${getTodaysDateString()}.* Pull A`) }).click();
+	await page
+		.getByRole('link', { name: new RegExp(`^${await savedWorkoutDateString(userData.userId, 'Pull A')}.* Pull A`) })
+		.click();
 	await expect(page.getByRole('tabpanel')).toContainText('Mesocycle MyMeso Week 1 Pull A User bodyweight 100 kg');
 	await page.getByRole('tab', { name: 'Exercises' }).click();
 	await expect(page.getByRole('tabpanel')).toContainText(
@@ -293,7 +315,7 @@ test('a blank workout saved while a block is active is not attached to that bloc
 	expect(saved.workoutOfMesocycle).toBeNull();
 	expect(saved.routineName).toBeNull();
 	expect(saved.userBodyweight).toBe(100);
-	await page.getByRole('link', { name: `${getTodaysDateString()}` }).click();
+	await page.getByRole('link', { name: await savedWorkoutDateString(userData.userId) }).click();
 	await expect(page.getByRole('tabpanel')).toContainText('No mesocycle');
 	expect(await prisma.mesocycle.findUnique({ where: { id: activeBlock.id } })).toMatchObject({ endDate: null });
 });
@@ -354,7 +376,9 @@ test('edit a workout, then delete it', async ({ page, userData }) => {
 	await page.getByRole('button', { name: 'Next' }).click();
 	await saveWorkout(page);
 
-	await page.getByRole('link', { name: new RegExp(`^${getTodaysDateString()}.* Pull A`) }).click();
+	await page
+		.getByRole('link', { name: new RegExp(`^${await savedWorkoutDateString(userData.userId, 'Pull A')}.* Pull A`) })
+		.click();
 	await page.getByLabel('workout-options').click();
 	await page.getByRole('menuitem', { name: 'Edit' }).click();
 	// Straight to its exercises; bodyweight, date and times are at the top
@@ -374,7 +398,9 @@ test('edit a workout, then delete it', async ({ page, userData }) => {
 	await page.getByRole('button', { name: 'Next' }).click();
 	await page.getByRole('button', { name: 'Save' }).click();
 
-	await page.getByRole('link', { name: new RegExp(`^${getTodaysDateString()}.* Pull A`) }).click();
+	await page
+		.getByRole('link', { name: new RegExp(`^${await savedWorkoutDateString(userData.userId, 'Pull A')}.* Pull A`) })
+		.click();
 	await expect(page.getByRole('tabpanel')).toContainText(
 		'Mesocycle MyMeso Week 1 Pull A User bodyweight 95 kg Targeted muscle groups Lats'
 	);
@@ -386,9 +412,14 @@ test('edit a workout, then delete it', async ({ page, userData }) => {
 	// Deleting it makes Pull A "Not done yet" again
 	await page.goto('/workouts');
 	await page.getByLabel('create-workout').click();
-	await expect(page.getByRole('main')).toContainText('Pull A Done today');
+	// "today" unless the run crossed midnight since it was saved
+	const doneDay =
+		(await savedWorkoutDateString(userData.userId, 'Pull A')) === listDate(new Date()) ? 'today' : 'yesterday';
+	await expect(page.getByRole('main')).toContainText(`Pull A Done ${doneDay}`);
 	await page.getByRole('link', { name: 'Workouts' }).click();
-	await page.getByRole('link', { name: new RegExp(`^${getTodaysDateString()}.* Pull A`) }).click();
+	await page
+		.getByRole('link', { name: new RegExp(`^${await savedWorkoutDateString(userData.userId, 'Pull A')}.* Pull A`) })
+		.click();
 	await page.getByLabel('workout-options').click();
 	await page.getByRole('menuitem', { name: 'Delete' }).click();
 	await page.getByRole('button', { name: 'Yes, delete' }).click();
@@ -468,11 +499,11 @@ test('welcome back after a break: repeat last numbers, easier', async ({ page, u
 	await createSplitAndMesoForTest(page, userData.userId);
 	await logBarbellRowsInPullA(page);
 
-	// Pretend that workout was 10 days ago
-	await prisma.workout.updateMany({
-		where: { userId: userData.userId },
-		data: { startedAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000) }
-	});
+	// Pretend that workout was 10 days ago: 10 calendar days, as the banner counts them (240 hours is 9 or 11 days
+	// around a clock change)
+	const tenDaysAgo = new Date();
+	tenDaysAgo.setDate(tenDaysAgo.getDate() - 10);
+	await prisma.workout.updateMany({ where: { userId: userData.userId }, data: { startedAt: tenDaysAgo } });
 	await page.getByLabel('create-workout').click();
 	await expect(page.getByRole('main')).toContainText("Welcome back: take it easy today It's been 10 days");
 	await pickRoutine(page, 'Pull A');
@@ -542,7 +573,9 @@ test('ask-each-time routine: pick lb at the gym; next time in kg converts to rea
 	await saveWorkout(page);
 
 	// History shows what was lifted
-	await page.getByRole('link', { name: new RegExp(`^${getTodaysDateString()}.* Pull A`) }).click();
+	await page
+		.getByRole('link', { name: new RegExp(`^${await savedWorkoutDateString(userData.userId, 'Pull A')}.* Pull A`) })
+		.click();
 	await page.getByRole('tab', { name: 'Exercises' }).click();
 	await expect(page.getByRole('tabpanel')).toContainText('Load (lb) Reps RIR 1 90 12');
 
@@ -603,7 +636,9 @@ test('home unit in lb: bodyweight shown and entered in lb', async ({ page, userD
 	expect(saved.userBodyweight).toBeCloseTo(99.79, 1);
 	expect(saved.workoutExercises[0].weightUnit).toEqual('KG');
 	expect(saved.workoutExercises[0].sets[0].load).toBeCloseTo(10);
-	await page.getByRole('link', { name: new RegExp(`^${getTodaysDateString()}.* Pull A`) }).click();
+	await page
+		.getByRole('link', { name: new RegExp(`^${await savedWorkoutDateString(userData.userId, 'Pull A')}.* Pull A`) })
+		.click();
 	await expect(page.getByRole('tabpanel')).toContainText('User bodyweight 220 lb');
 });
 
