@@ -7,8 +7,8 @@ What changed in MyFit, newest first.
 ### Tests
 
 - No change you can see in the app. The workout tests got faster (they now set up their routines without clicking
-  through the wizard), so the second test job finished minutes before the first. The test files starting with o and p
-  move back to the second job, which should even the two out again.
+  through the wizard), so the second test job finished minutes before the first. The test files starting with o move
+  back to the second job, which evens the two out again.
 
 ## 2026-12-17: workout tests no longer fail around midnight or a clock change
 
