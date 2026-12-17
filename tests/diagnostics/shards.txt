@@ -8,6 +8,7 @@
 # the run's job summary and move the letter (or a file) before the shards drift, or sharding saves nothing.
 # Split by each file's time in the runs' logs (the letters need not be one range: a shard can take several, and
 # one slow file can be named alone: setRow, the slowest, is in shard 2, the rest of the s files in shard 1). The o and p
-# files are in shard 1: workouts, weekPlumbing and setRow alone fill most of shard 2.
-tests/progression tests/guardrails tests/helpers tests/home tests/login tests/models/[^q-z] tests/models/r tests/models/s[^e] tests/models/se[^t]
-tests/models/q tests/models/[t-z] tests/models/set
+# files are in shard 2: since workouts.spec.ts seeds its setup instead of clicking through the wizard, it no longer
+# fills most of that shard (Dec 2026: about 600 and 650 test-seconds).
+tests/progression tests/guardrails tests/helpers tests/home tests/login tests/models/[^o-z] tests/models/r tests/models/s[^e] tests/models/se[^t]
+tests/models/[o-q] tests/models/[t-z] tests/models/set
