@@ -2,6 +2,15 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-17: faster setup in more tests
+
+### Tests
+
+- No change you can see in the app. Tests in six more files (dashboard, stats, exercises, My routines, app updates and
+  block weeks) that need the usual routines and a started block now create them through the server instead of
+  clicking through the block wizard, as the workout tests already do. The wizard is still tested, and so is the check
+  that both ways give the same setup.
+
 ## 2026-12-17: faster setup in the workout tests
 
 ### Tests
