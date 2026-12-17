@@ -2,6 +2,14 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-17: faster setup in the workout tests
+
+### Tests
+
+- No change you can see in the app. 29 workout tests that need the usual routines and a started block now create them
+  through the server instead of clicking through the block wizard, which other tests still cover. That saves about
+  1.5 seconds per test. A check that both ways give the same setup was already in place.
+
 ## 2026-12-17: the two test jobs take about the same time again
 
 ### Tests
