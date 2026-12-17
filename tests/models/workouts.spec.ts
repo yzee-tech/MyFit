@@ -4,7 +4,6 @@ import { mesocycleDefaults, seedTemplateSplitAndMeso } from '../support/blocks';
 import {
 	boxNumber,
 	createExercises,
-	createMesocycle,
 	createTemplateExerciseSplit,
 	editRoutine,
 	editWorkoutExercise,
@@ -23,9 +22,13 @@ function getTodaysDateString() {
 	return new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-async function createSplitAndMesoForTest(page: Page) {
-	await page.goto('/exercise-splits');
-	await createMesocycle(page);
+/**
+ * The default template routines and a started block (what the wizard makes: seedEquivalence.spec.ts checks they are the
+ * same), seeded through the same server calls the screens make, then the Workouts page. The wizard itself is tested in
+ * mesocycles.spec.ts and seedEquivalence.spec.ts; these tests only need its result
+ */
+async function createSplitAndMesoForTest(page: Page, userId: string) {
+	await seedTemplateSplitAndMeso(userId);
 	await page.goto('/workouts');
 }
 
@@ -195,8 +198,8 @@ test('create workout with all set types', async ({ page, userData }) => {
 	);
 });
 
-test('create a workout with active mesocycle', async ({ page }) => {
-	await createSplitAndMesoForTest(page);
+test('create a workout with active mesocycle', async ({ page, userData }) => {
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await expect(page.getByRole('main')).toContainText('Pull A Not done yet Lats · Traps · Biceps · Rear delts');
 	await expect(page.getByRole('main')).toContainText('Legs B Not done yet');
@@ -295,8 +298,8 @@ test('a blank workout saved while a block is active is not attached to that bloc
 	expect(await prisma.mesocycle.findUnique({ where: { id: activeBlock.id } })).toMatchObject({ endDate: null });
 });
 
-test('progression carries over between routines that share an exercise', async ({ page }) => {
-	await createSplitAndMesoForTest(page);
+test('progression carries over between routines that share an exercise', async ({ page, userData }) => {
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Legs A');
@@ -328,8 +331,8 @@ test('progression carries over between routines that share an exercise', async (
 	await expectBox(page.locator('#Lunges-set-1-load'), '');
 });
 
-test('edit a workout, then delete it', async ({ page }) => {
-	await createSplitAndMesoForTest(page);
+test('edit a workout, then delete it', async ({ page, userData }) => {
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Pull A');
@@ -395,9 +398,10 @@ test('edit a workout, then delete it', async ({ page }) => {
 });
 
 test('a workout’s changes (exercises deleted, sets and a note edited) leave the block’s routine and My routines as they were', async ({
-	page
+	page,
+	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Pull A');
@@ -461,7 +465,7 @@ async function logBarbellRowsInPullA(page: Page) {
 }
 
 test('welcome back after a break: repeat last numbers, easier', async ({ page, userData }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await logBarbellRowsInPullA(page);
 
 	// Pretend that workout was 10 days ago
@@ -488,7 +492,7 @@ test('welcome back after a break: repeat last numbers, easier', async ({ page, u
 });
 
 test('deload week: same weights, half the sets', async ({ page, userData }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await logBarbellRowsInPullA(page);
 
 	await prisma.mesocycle.updateMany({ where: { userId: userData.userId }, data: { weeklyRIR: [-1] } });
@@ -565,7 +569,7 @@ test('ask-each-time routine: pick lb at the gym; next time in kg converts to rea
 });
 
 test('home unit in lb: bodyweight shown and entered in lb', async ({ page, userData }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.goto('/settings');
 	await page.getByLabel('Home unit pounds').click();
 	await page.waitForTimeout(500);
@@ -607,7 +611,7 @@ test('weight sets: set up in Settings, link to an exercise, suggestions use real
 	page,
 	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 
 	// The building gym's dumbbells: 5–10 kg by 1, then 14 and 20
 	await page.goto('/exercise-splits/weight-sets');
@@ -686,7 +690,7 @@ test('weight sets: ask-each-time routine picks the gym’s weights at the start,
 	page,
 	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await prisma.exerciseSplitDay.updateMany({
 		where: { name: 'Pull A', exerciseSplit: { userId: userData.userId } },
 		data: { weightUnit: 'ASK' }
@@ -781,7 +785,7 @@ test('levels: a machine that shows levels logs a level, then goes up a level at 
 	page,
 	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 
 	// Curls are on a machine that shows levels 1–10: set on the exercise
 	await page.goto('/exercises');
@@ -975,7 +979,7 @@ test('first workout with a reps-only exercise: no load to enter, every set ticks
 	page,
 	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await prisma.exercise.updateMany({
 		where: { userId: userData.userId, name: 'Face pulls' },
 		data: { repsOnly: true }
@@ -1035,7 +1039,7 @@ test('sets: tick in any order, untick, a note for what is missing, and a load pe
 	page,
 	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Pull A');
@@ -1092,8 +1096,8 @@ test('sets: tick in any order, untick, a note for what is missing, and a load pe
 	await expectBox(page.locator('[id="Barbell\\ rows-set-3-load"]'), '35');
 });
 
-test('a note about a missing number stays with its set when another set is removed', async ({ page }) => {
-	await createSplitAndMesoForTest(page);
+test('a note about a missing number stays with its set when another set is removed', async ({ page, userData }) => {
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Pull A');
@@ -1175,7 +1179,7 @@ test('an exercise deleted in a workout stays in My routines, and the mesocycle�
 	page,
 	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Pull A');
@@ -1201,9 +1205,10 @@ test('an exercise deleted in a workout stays in My routines, and the mesocycle�
 });
 
 test('workout panel: on Log workout after Back and on every screen, resumes the workout, trash asks first; switching routine asks', async ({
-	page
+	page,
+	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Pull A');
@@ -1395,9 +1400,10 @@ test('workout panel: a nudge after 2 hours, it ends at the last tick', async ({ 
 });
 
 test('set row: the remove button is after the tick, hidden on a ticked set, off for the last one, and Undo brings a set back', async ({
-	page
+	page,
+	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Pull A');
@@ -1440,10 +1446,11 @@ test('set row: the remove button is after the tick, hidden on a ticked set, off 
 });
 
 test('removing a set: one tap only gets the bin ready (red); any other tap, a tick or 3 seconds put it back', async ({
-	page
+	page,
+	userData
 }) => {
 	await page.clock.install();
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Pull A');
@@ -2118,9 +2125,10 @@ test('Workouts list filter: a link from before picks its blocks by name, shown p
 });
 
 test('a big Add exercise button under the exercises; set 1 typed is copied into later empty sets, which follow it until typed in', async ({
-	page
+	page,
+	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Blank workout');
@@ -2186,8 +2194,8 @@ test('a big Add exercise button under the exercises; set 1 typed is copied into 
 });
 
 /** A workout with Face pulls at 3 sets, set 1 typed (15 kg × 12 @ 2 RIR) so sets 2 and 3 hold copies of it */
-async function facePullsWithCopies(page: Page) {
-	await createSplitAndMesoForTest(page);
+async function facePullsWithCopies(page: Page, userId: string) {
+	await createSplitAndMesoForTest(page, userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Blank workout');
@@ -2216,8 +2224,8 @@ const switchFacePullsToLb = async (page: Page) => {
 	await expect.poll(() => boxNumber(set1)).not.toBe(before);
 };
 
-test('sets that follow set 1 keep following it after a kg/lb switch', async ({ page }) => {
-	const box = await facePullsWithCopies(page);
+test('sets that follow set 1 keep following it after a kg/lb switch', async ({ page, userData }) => {
+	const box = await facePullsWithCopies(page, userData.userId);
 	await switchFacePullsToLb(page);
 	// The switch itself changed nothing about who follows: still lighter (copies), and set 1 reaches them
 	await expect(box(2, 'load')).toHaveAttribute('data-suggested', 'true');
@@ -2229,7 +2237,7 @@ test('sets that follow set 1 keep following it after a kg/lb switch', async ({ p
 
 test('a measure change on the Exercises page drops every follow to set 1', async ({ page, userData }) => {
 	await createExercises(userData.userId, [{ name: 'Sled push', targetMuscleGroup: 'Quads' }]);
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Blank workout');
@@ -2287,7 +2295,7 @@ test('a weights-to-levels machine switch drops the load follows but keeps the re
 		where: { id: hackSquat.id },
 		data: { machineWeights: [20, 40, 60], machineUnit: 'KG' }
 	});
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Blank workout');
@@ -2323,8 +2331,8 @@ test('a weights-to-levels machine switch drops the load follows but keeps the re
 	await expect(box(2, 'reps')).toHaveAttribute('data-suggested', 'true');
 });
 
-test('sets that follow set 1 keep following it after a drawer Edit of the exercise', async ({ page }) => {
-	const box = await facePullsWithCopies(page);
+test('sets that follow set 1 keep following it after a drawer Edit of the exercise', async ({ page, userData }) => {
+	const box = await facePullsWithCopies(page, userData.userId);
 	// Same exercise, same measure: only a routine note changes. The edit rebuilds the set records, and
 	// who follows set 1 carries to them
 	await page.getByTestId('Face pulls-menu-button').click();
@@ -2339,8 +2347,8 @@ test('sets that follow set 1 keep following it after a drawer Edit of the exerci
 	await expect(box(3, 'load')).toHaveAttribute('data-suggested', 'true');
 });
 
-test('a box typed over a copy, then emptied after a kg/lb switch, follows set 1 again', async ({ page }) => {
-	const box = await facePullsWithCopies(page);
+test('a box typed over a copy, then emptied after a kg/lb switch, follows set 1 again', async ({ page, userData }) => {
+	const box = await facePullsWithCopies(page, userData.userId);
 	await box(3, 'load').fill('20');
 	await switchFacePullsToLb(page);
 	await box(3, 'load').fill('');
@@ -2353,8 +2361,8 @@ test('a box typed over a copy, then emptied after a kg/lb switch, follows set 1 
 	await expectBox(box(3, 'load'), '40');
 });
 
-test('after a kg/lb switch a box the person typed still does not follow set 1', async ({ page }) => {
-	const box = await facePullsWithCopies(page);
+test('after a kg/lb switch a box the person typed still does not follow set 1', async ({ page, userData }) => {
+	const box = await facePullsWithCopies(page, userData.userId);
 	await box(3, 'load').fill('20');
 	await switchFacePullsToLb(page);
 	const typedLb = await boxNumber(box(3, 'load'));
@@ -2364,8 +2372,8 @@ test('after a kg/lb switch a box the person typed still does not follow set 1', 
 	await expect(box(3, 'load')).toHaveAttribute('data-suggested', 'false');
 });
 
-test('a kg/lb switch with nothing following set 1 changes nothing about who follows', async ({ page }) => {
-	await createSplitAndMesoForTest(page);
+test('a kg/lb switch with nothing following set 1 changes nothing about who follows', async ({ page, userData }) => {
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Blank workout');
@@ -2478,7 +2486,7 @@ test('a workout’s ⋮: Edit, Warm up, History, Delete; Finish removes sets not
 	userData
 }) => {
 	const userId = userData.userId;
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await createExercises(userId, [{ name: 'Quick add curl', targetMuscleGroup: 'Biceps' }]);
 	const routineBefore = await prisma.exerciseSplitDay.findFirstOrThrow({
 		where: { exerciseSplit: { userId }, name: 'Pull A' },
@@ -2679,7 +2687,7 @@ test('a machine with its own weights: set on the exercise, always in its unit, s
 	page,
 	userData
 }) => {
-	await createSplitAndMesoForTest(page);
+	await createSplitAndMesoForTest(page, userData.userId);
 	await prisma.weightSet.create({
 		data: { userId: userData.userId, name: 'Building DBs', unit: 'KG', weights: [5, 10, 15] }
 	});
@@ -2825,8 +2833,11 @@ test('an older app version saving an exercise keeps its machine, and can’t tur
 	expect(noUnit.status()).toBe(400);
 });
 
-test('the exercise ⋯ menu closes when the list scrolls, and the list stays where it was scrolled', async ({ page }) => {
-	await createSplitAndMesoForTest(page);
+test('the exercise ⋯ menu closes when the list scrolls, and the list stays where it was scrolled', async ({
+	page,
+	userData
+}) => {
+	await createSplitAndMesoForTest(page, userData.userId);
 	await page.getByLabel('create-workout').click();
 	await page.getByPlaceholder('Type here').fill('100');
 	await pickRoutine(page, 'Pull A');
@@ -2914,9 +2925,10 @@ test.describe('leaving during the initial exercise load', () => {
 	test.use({ serviceWorkers: 'block' });
 
 	test('leaving a just-started workout before its exercises load is not reported as a damaged workout', async ({
-		page
+		page,
+		userData
 	}) => {
-		await createSplitAndMesoForTest(page);
+		await createSplitAndMesoForTest(page, userData.userId);
 		await page.getByLabel('create-workout').click();
 		await page.getByPlaceholder('Type here').fill('100');
 		await pickRoutine(page, 'Pull A');
