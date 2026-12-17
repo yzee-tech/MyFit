@@ -2,6 +2,17 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-17: the two test jobs take about the same time again
+
+### Tests
+
+- No change you can see in the app. The browser tests run as two parallel jobs, and a run waits for the slower one.
+  Recent tests had made the second job take 6.7 to 9.3 minutes against the first's 4.8 to 5.0. The test files
+  starting with o and p now run in the first job, so both take about 6 minutes (measured on two runs), and a full run
+  is about 2 minutes faster on average.
+- A Workouts-list test no longer fails in the first 10 minutes after midnight: its workout, done "a few minutes ago",
+  now stays on today's date.
+
 ## 2026-12-16: the "Saved on this phone" screen says when a kept workout was refused or waits for sign-in
 
 ### Changed
