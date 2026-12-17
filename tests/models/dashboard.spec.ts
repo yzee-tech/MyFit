@@ -2,7 +2,8 @@ import { test, expect, type Page } from '../fixtures';
 import { PrismaClient } from '@prisma/client';
 import { createId } from '@paralleldrive/cuid2';
 import { sundayWeek } from '../../src/lib/utils/stats';
-import { createExercises, createMesocycle, quickAdd, saveWorkout } from './commonFunctions';
+import { createExercises, quickAdd, saveWorkout } from './commonFunctions';
+import { seedTemplateSplitAndMeso } from '../support/blocks';
 import { holdFirstResponse } from '../support/holdFirstResponse';
 
 const prisma = new PrismaClient();
@@ -40,8 +41,7 @@ const savedWeekChecks = (page: Page, userId: string) =>
 
 test('Dashboard: this week Sunday to Saturday, a check on each day with a workout', async ({ page, userData }) => {
 	const userId = userData.userId;
-	await page.goto('/exercise-splits');
-	await createMesocycle(page);
+	await seedTemplateSplitAndMeso(userData.userId);
 	await prisma.workout.deleteMany({ where: { userId } });
 
 	// The page's clock stays at midday today, so passing midnight during the test can't move the days
@@ -292,7 +292,7 @@ test('Dashboard chart: Light, Dark and System redraw it in the theme’s colours
 	userData
 }) => {
 	const userId = userData.userId;
-	await createMesocycle(page);
+	await seedTemplateSplitAndMeso(userData.userId);
 	const block = await prisma.mesocycle.findFirstOrThrow({ where: { userId, endDate: null } });
 	await prisma.workout.deleteMany({ where: { userId } });
 	const exercise = await prisma.exercise.findFirstOrThrow({ where: { userId } });

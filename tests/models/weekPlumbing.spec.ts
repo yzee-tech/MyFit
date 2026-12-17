@@ -1,7 +1,8 @@
-import { expect, test, type Page } from '../fixtures';
+import { expect, test } from '../fixtures';
 import { PrismaClient } from '@prisma/client';
 import { shiftBlockDate } from '../support/blockDates';
-import { createMesocycle, createTemplateExerciseSplit, pickRoutine, quickAdd } from './commonFunctions';
+import { createTemplateExerciseSplit, pickRoutine, quickAdd } from './commonFunctions';
+import { seedTemplateSplitAndMeso } from '../support/blocks';
 
 const prisma = new PrismaClient();
 
@@ -13,16 +14,14 @@ test.use({ timezoneId: 'Asia/Shanghai', serviceWorkers: 'block' });
 const STARTED = shiftBlockDate('2026-10-20T10:00:00Z');
 const DAY_8 = shiftBlockDate('2026-10-27T01:00:00Z');
 // The dates keep the block 35 to 36 days old on the real clock: it needs 6 weeks, or the server pauses it as past
-// its plan whenever it checks (the block screen's check can land after the start date moves)
+// its plan whenever it checks on its own clock (for example from the Mesocycles page)
 const SIX_WEEKS = [3, 2, 2, 1, 0, -1];
 
 test('dashboard and start page: the 8th day of the block is Week 2, and the label follows the day when the app comes back to the front', async ({
 	page,
 	userData
 }) => {
-	await page.goto('/exercise-splits');
-	await createTemplateExerciseSplit(page);
-	await createMesocycle(page, { exerciseSplitCreated: true });
+	await seedTemplateSplitAndMeso(userData.userId);
 	const block = await prisma.mesocycle.findFirstOrThrow({
 		where: { userId: userData.userId, name: 'MyMeso' },
 		orderBy: { id: 'desc' }
@@ -76,9 +75,7 @@ test('exercises page: a failed request ends the wait and says why', async ({ pag
 });
 
 test('an in-progress workout keeps its starting week after local midnight and reload', async ({ page, userData }) => {
-	await page.goto('/exercise-splits');
-	await createTemplateExerciseSplit(page);
-	await createMesocycle(page, { exerciseSplitCreated: true });
+	await seedTemplateSplitAndMeso(userData.userId);
 	const block = await prisma.mesocycle.findFirstOrThrow({
 		where: { userId: userData.userId, name: 'MyMeso' },
 		orderBy: { id: 'desc' }
@@ -571,9 +568,7 @@ for (const [label, time, week, deload] of [
 	['the first minute of week 6, the deload week', '2026-11-23T16:00:00Z', 6, true]
 ] as const) {
 	test(`the week label and the suggestions agree on the phone's clock: ${label}`, async ({ page, userData }) => {
-		await page.goto('/exercise-splits');
-		await createTemplateExerciseSplit(page);
-		await createMesocycle(page, { exerciseSplitCreated: true });
+		await seedTemplateSplitAndMeso(userData.userId);
 		const block = await prisma.mesocycle.findFirstOrThrow({
 			where: { userId: userData.userId, name: 'MyMeso' },
 			orderBy: { id: 'desc' }
@@ -635,10 +630,8 @@ for (const [label, time, week, deload] of [
 }
 
 // The welcome-back card counts the phone's calendar days, like the week label
-async function setUpForWelcomeBack(page: Page, userId: string, lastWorkoutAt: Date) {
-	await page.goto('/exercise-splits');
-	await createTemplateExerciseSplit(page);
-	await createMesocycle(page, { exerciseSplitCreated: true });
+async function setUpForWelcomeBack(userId: string, lastWorkoutAt: Date) {
+	await seedTemplateSplitAndMeso(userId);
 	const block = await prisma.mesocycle.findFirstOrThrow({
 		where: { userId, name: 'MyMeso' },
 		orderBy: { id: 'desc' }
@@ -665,7 +658,7 @@ test('welcome back counts the phone calendar days: it appears at the first minut
 	page,
 	userData
 }) => {
-	await setUpForWelcomeBack(page, userData.userId, LAST_WORKOUT);
+	await setUpForWelcomeBack(userData.userId, LAST_WORKOUT);
 	// Sun Oct 25 at 23:59 in Shanghai is 6 days since; Mon at 00:00 is 7
 	await page.clock.install({ time: new Date('2026-10-25T15:59:00Z') });
 	await page.goto('/workouts/manage/start');
@@ -678,7 +671,7 @@ test('welcome back counts the phone calendar days: it appears at the first minut
 });
 
 test('welcome back: switched off on the card, the link does not carry the flag', async ({ page, userData }) => {
-	await setUpForWelcomeBack(page, userData.userId, LAST_WORKOUT);
+	await setUpForWelcomeBack(userData.userId, LAST_WORKOUT);
 	await page.clock.install({ time: new Date('2026-10-26T01:00:00Z') });
 	await page.goto('/workouts/manage/start');
 	await expect(page.getByRole('main')).toContainText("It's been 7 days");
@@ -694,7 +687,7 @@ test('welcome back: on by default so the link carries the flag; and the setting 
 	page,
 	userData
 }) => {
-	await setUpForWelcomeBack(page, userData.userId, LAST_WORKOUT);
+	await setUpForWelcomeBack(userData.userId, LAST_WORKOUT);
 	await page.clock.install({ time: new Date('2026-10-26T01:00:00Z') });
 	await page.goto('/workouts/manage/start');
 	await expect(page.getByRole('main')).toContainText("It's been 7 days");

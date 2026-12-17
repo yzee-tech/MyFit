@@ -1,6 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
 import {
-	createMesocycle,
 	createTemplateExerciseSplit,
 	deleteRoutine,
 	editRoutine,
@@ -8,6 +7,7 @@ import {
 	pickExercise,
 	saveRoutine
 } from './commonFunctions';
+import { seedTemplateSplitAndMeso } from '../support/blocks';
 import { PrismaClient } from '@prisma/client';
 import { readFileSync } from 'fs';
 
@@ -357,7 +357,7 @@ test('the current mesocycle uses My routines: a rename, set counts, overrides, a
 	page,
 	userData
 }) => {
-	await createMesocycle(page);
+	await seedTemplateSplitAndMeso(userData.userId);
 	const block = await prisma.mesocycle.findFirstOrThrow({ where: { userId: userData.userId } });
 
 	// Rename Pull A, 4 sets of rows with their own overload
