@@ -889,9 +889,12 @@ test('a workout sent while the Workouts list is open shows in the list and the c
 	entry.label = 'Just sent';
 	const data = entry.request.workoutData as Record<string, unknown>;
 	data.routineName = 'Just sent';
-	// Done a few minutes ago: today's cell on the calendar
-	data.startedAt = new Date(Date.now() - 10 * 60000).toISOString();
-	data.endedAt = new Date(Date.now() - 5 * 60000).toISOString();
+	// Done a few minutes ago, and today (just after midnight, "10 minutes ago" is yesterday): today's cell on the calendar
+	const midnight = new Date();
+	midnight.setHours(0, 0, 0, 0);
+	const started = Math.max(Date.now() - 10 * 60000, midnight.getTime());
+	data.startedAt = new Date(started).toISOString();
+	data.endedAt = new Date(Math.min(started + 5 * 60000, Date.now())).toISOString();
 	await seedOutbox(page, [entry]);
 	// The send fails until the connection is "back", so the workout waits while the list loads
 	await page.route(CREATE, (route) => route.abort());
