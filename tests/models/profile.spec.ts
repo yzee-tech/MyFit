@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures';
+import { createId } from '@paralleldrive/cuid2';
 import { PrismaClient, type MuscleGroup } from '@prisma/client';
 import { formatRecordDay, lifetimeVolumeInUnit } from '../../src/lib/utils/personalRecords';
 import { KG_PER_LB } from '../../src/lib/utils/weightUnits';
@@ -21,7 +22,7 @@ async function seedWorkout(userId: string, startedAt: Date) {
 async function seedExerciseWorkout(
 	userId: string,
 	startedAt: Date,
-	exercise: { id: string; name: string; targetMuscleGroup: MuscleGroup },
+	exercise: { id: string; name: string; targetMuscleGroup: MuscleGroup; customMuscleGroup?: string | null },
 	sets: { reps: number; load: number; skipped?: boolean }[],
 	weightUnit: 'KG' | 'LB' = 'KG'
 ) {
@@ -33,6 +34,7 @@ async function seedExerciseWorkout(
 			exerciseId: exercise.id,
 			name: exercise.name,
 			targetMuscleGroup: exercise.targetMuscleGroup,
+			customMuscleGroup: exercise.customMuscleGroup ?? null,
 			weightUnit,
 			setType: 'Straight',
 			repRangeStart: 5,
@@ -310,6 +312,110 @@ test('future-dated workouts are left out of the activity graph, totals, mileston
 	await expect(page.getByTestId('profile-total-volume')).toContainText('500 kg');
 	await expect(page.getByTestId('profile-total-reps')).toContainText('5');
 	await expect(page.getByTestId('profile-records-empty')).toBeVisible();
+});
+
+test('sending a queued workout while Profile is open updates both the tiles and the activity graph without a reload', async ({
+	page,
+	userData
+}) => {
+	await prisma.exercise.create({
+		data: { userId: userData.userId, name: 'Dumbbell press', targetMuscleGroup: 'Chest' }
+	});
+	await page.goto('/profile');
+
+	await expect(page.getByTestId('profile-total-workouts')).toContainText('0');
+	await cell(page, DATES.today.cellLabel).click();
+	await expect(page.getByText(`No workouts on ${DATES.today.popoverDate}`)).toBeVisible();
+	await page.keyboard.press('Escape');
+
+	const clientId = createId();
+	const startedAt = DATES.sameDayMorning.toISOString();
+	const endedAt = new Date(DATES.sameDayMorning.getTime() + 45 * 60_000).toISOString();
+	await page.evaluate(
+		({ entry }) => {
+			localStorage.setItem('workoutOutbox:v1', JSON.stringify([entry]));
+			window.dispatchEvent(new StorageEvent('storage', { key: 'workoutOutbox:v1' }));
+		},
+		{
+			entry: {
+				clientId,
+				userId: userData.userId,
+				queuedAt: startedAt,
+				label: 'Morning workout',
+				state: 'waiting',
+				attempts: 0,
+				lastAttemptAt: null,
+				lastError: null,
+				request: {
+					clientId,
+					timeZone: 'America/Los_Angeles',
+					workoutData: {
+						startedAt,
+						endedAt,
+						routineName: null,
+						userBodyweight: 80,
+						countsForProgression: true
+					},
+					workoutExercises: [
+						{
+							name: 'Dumbbell press',
+							targetMuscleGroup: 'Chest',
+							customMuscleGroup: null,
+							bodyweightFraction: null,
+							setType: 'Straight',
+							repRangeStart: 8,
+							repRangeEnd: 12,
+							weightUnit: 'KG',
+							exerciseIndex: 0
+						}
+					],
+					workoutExercisesSets: [[{ setIndex: 0, reps: 10, load: 30, RIR: 2, skipped: false }]],
+					workoutExercisesMiniSets: [[[]]]
+				}
+			}
+		}
+	);
+
+	await page.getByRole('button', { name: 'Send now' }).click();
+
+	await expect(page.getByTestId('profile-total-workouts')).toContainText('1');
+	await expect(page.getByTestId('profile-total-volume')).toContainText('300 kg');
+	await expect(page.getByTestId('profile-total-reps')).toContainText('10');
+
+	// Without reloading, the activity graph agrees with the tiles
+	await cell(page, DATES.today.cellLabel).click();
+	await expect(page.getByText(`1 workout on ${DATES.today.popoverDate}`)).toBeVisible();
+});
+
+test('a custom muscle group named "constructor" starts open by default and collapses cleanly', async ({
+	page,
+	userData
+}) => {
+	const customExercise = await prisma.exercise.create({
+		data: {
+			userId: userData.userId,
+			name: 'Constructor curl',
+			targetMuscleGroup: 'Custom',
+			customMuscleGroup: 'constructor'
+		}
+	});
+	await seedExerciseWorkout(userData.userId, DATES.prevDayEvening, customExercise, [{ reps: 8, load: 20 }]);
+	await seedExerciseWorkout(userData.userId, DATES.sameDayMorning, customExercise, [{ reps: 8, load: 25 }]);
+
+	await page.goto('/profile');
+
+	const group = page.locator('[data-testid="profile-records-group"][data-group="constructor"]');
+	const toggle = group.getByTestId('profile-records-group-toggle');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	await expect(group.getByTestId('profile-record-exercise')).toContainText('Constructor curl');
+
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await expect(group.getByTestId('profile-record-exercise')).toHaveCount(0);
+
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	await expect(group.getByTestId('profile-record-exercise')).toContainText('Constructor curl');
 });
 
 const graph = (page: import('@playwright/test').Page) =>

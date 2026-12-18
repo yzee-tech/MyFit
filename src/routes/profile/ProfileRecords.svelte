@@ -13,6 +13,7 @@
 	} from '$lib/utils/personalRecords';
 	import type { ProfileRecords } from '$lib/utils/profileRecords';
 	import { unitLabel } from '$lib/utils/weightUnits';
+	import { SvelteSet } from 'svelte/reactivity';
 	import ChevronDown from 'virtual:icons/lucide/chevron-down';
 	import ChevronRight from 'virtual:icons/lucide/chevron-right';
 	import Trophy from 'virtual:icons/lucide/trophy';
@@ -27,24 +28,26 @@
 		onRetry: () => void;
 	} = $props();
 
-	let collapsedGroups = $state<Record<string, boolean>>({});
+	const collapsedGroups = new SvelteSet<string>();
 	let allCollapsed = $derived(
-		!!records && records.groups.length > 0 && records.groups.every((group) => collapsedGroups[group.key])
+		!!records && records.groups.length > 0 && records.groups.every((group) => collapsedGroups.has(group.key))
 	);
 
 	function toggleGroup(key: string) {
-		collapsedGroups[key] = !collapsedGroups[key];
+		if (collapsedGroups.has(key)) {
+			collapsedGroups.delete(key);
+		} else {
+			collapsedGroups.add(key);
+		}
 	}
 
 	function toggleAllGroups() {
 		if (!records) return;
 		if (allCollapsed) {
-			collapsedGroups = {};
+			collapsedGroups.clear();
 			return;
 		}
-		const next: Record<string, boolean> = {};
-		for (const group of records.groups) next[group.key] = true;
-		collapsedGroups = next;
+		for (const group of records.groups) collapsedGroups.add(group.key);
 	}
 
 	function milestoneLabel(counter: MilestoneType): string {
@@ -189,7 +192,7 @@
 
 				<div class="space-y-2">
 					{#each records.groups as group (group.key)}
-						{@const isCollapsed = !!collapsedGroups[group.key]}
+						{@const isCollapsed = collapsedGroups.has(group.key)}
 						<section
 							class="overflow-hidden rounded-lg border bg-card"
 							data-testid="profile-records-group"

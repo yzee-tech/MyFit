@@ -2,6 +2,7 @@ import { prisma } from '$lib/prisma.js';
 import { redirect } from '@sveltejs/kit';
 
 export const load = async (event) => {
+	event.depends('workouts:all');
 	const session = await event.locals.auth();
 	if (!session) redirect(302, '/');
 
