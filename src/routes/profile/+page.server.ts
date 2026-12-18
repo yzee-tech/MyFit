@@ -6,27 +6,21 @@ export const load = async (event) => {
 	if (!session) redirect(302, '/');
 
 	// Workouts for the activity graph: its 53 weeks start up to 370 days back (the Sunday of the week a year
-	// ago), counted in the phone's days; the extra days are for a timezone ahead of or behind the server's
-	const graphStart = new Date(Date.now() - 372 * 24 * 60 * 60 * 1000);
+	// ago), counted in the phone's days; the extra days are for a timezone ahead of or behind the server's.
+	// Upper bound matches fetchProfileRecords so future-dated workouts don't appear on the graph either.
+	const cutoff = new Date();
+	const graphStart = new Date(cutoff.getTime() - 372 * 24 * 60 * 60 * 1000);
 
 	const workoutsForGraph = prisma.workout.findMany({
 		where: {
 			userId: session.user?.id,
-			startedAt: { gte: graphStart }
+			startedAt: { gte: graphStart, lt: cutoff }
 		},
 		select: { startedAt: true },
 		orderBy: { startedAt: 'asc' }
 	});
 
 	return {
-		userCounts: {
-			workouts: prisma.workout.count({ where: { userId: session.user?.id } }),
-			exercises: prisma.workoutExercise.count({ where: { workout: { userId: session.user?.id } } }),
-			// Sets done: a skipped one isn't
-			sets: prisma.workoutExerciseSet.count({
-				where: { skipped: false, workoutExercise: { workout: { userId: session.user?.id } } }
-			})
-		},
 		workoutsForGraph
 	};
 };

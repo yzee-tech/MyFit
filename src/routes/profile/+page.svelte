@@ -3,16 +3,71 @@
 	import * as Card from '$lib/components/ui/card';
 	import Skeleton from '$lib/components/ui/skeleton/skeleton.svelte';
 	import H2 from '$lib/components/ui/typography/H2.svelte';
+	import { trpcSolo } from '$lib/trpc/client';
+	import type { ProfileRecords as ProfileRecordsData } from '$lib/utils/profileRecords';
+	import { unitLabel } from '$lib/utils/weightUnits';
+	import { workoutOutbox } from '$lib/workoutOutbox.svelte';
+	import { onMount } from 'svelte';
+	import ProfileRecords from './ProfileRecords.svelte';
 	import WorkoutActivityGraph from './WorkoutActivityGraph.svelte';
 
 	let { data } = $props();
-	function formatNumber(num: number) {
-		if (num >= 100000) {
-			return (num / 1000).toFixed(0) + 'k';
-		} else if (num >= 10000) {
-			return (num / 1000).toFixed(1) + 'k';
+
+	let recordsStatus = $state<'loading' | 'ready' | 'error'>('loading');
+	let records = $state<ProfileRecordsData | null>(null);
+	let mounted = $state(false);
+	let lastSyncedCount = 0;
+	let latestRequest = 0;
+
+	function browserTimeZone(): string | undefined {
+		try {
+			return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+		} catch {
+			return undefined;
 		}
-		return num.toString();
+	}
+
+	async function loadRecords() {
+		const mine = ++latestRequest;
+		recordsStatus = 'loading';
+		try {
+			const result = await trpcSolo().stats.profileRecords.query({ timeZone: browserTimeZone() });
+			if (mine !== latestRequest) return;
+			records = result;
+			recordsStatus = 'ready';
+		} catch {
+			if (mine !== latestRequest) return;
+			records = null;
+			recordsStatus = 'error';
+		}
+	}
+
+	onMount(() => {
+		lastSyncedCount = workoutOutbox.sentCount;
+		mounted = true;
+		void loadRecords();
+	});
+
+	$effect(() => {
+		const count = workoutOutbox.sentCount;
+		if (!mounted || count === lastSyncedCount) return;
+		lastSyncedCount = count;
+		void loadRecords();
+	});
+
+	function formatCompactCount(num: number): string {
+		const rounded = Math.round(num);
+		if (rounded >= 1_000_000) {
+			const m = rounded / 1_000_000;
+			return `${m >= 10 ? m.toFixed(0) : Number(m.toFixed(1))}M`;
+		}
+		if (rounded >= 100_000) {
+			return `${Math.round(rounded / 1000)}k`;
+		}
+		if (rounded >= 10_000) {
+			return `${Number((rounded / 1000).toFixed(1))}k`;
+		}
+		return rounded.toLocaleString('en-US');
 	}
 </script>
 
@@ -30,47 +85,53 @@
 	</div>
 </div>
 
-<div class="mb-4 grid grid-cols-3 gap-2">
-	<Card.Root class="bg-background">
-		<Card.Header class="flex p-4">
-			<Card.Title class="text-center text-sm font-medium">Workouts</Card.Title>
+<div class="mb-4 grid grid-cols-3 gap-2" data-testid="profile-totals">
+	<Card.Root class="bg-background" data-testid="profile-total-workouts">
+		<Card.Header class="flex p-3 pb-1">
+			<Card.Title class="text-center text-xs font-medium text-muted-foreground">Workouts</Card.Title>
 		</Card.Header>
-		<Card.Content class="p-4 pt-0 text-center text-2xl font-bold">
-			{#await data.userCounts.workouts}
-				<Skeleton class="h-8 w-full" />
-			{:then userCounts}
-				{formatNumber(userCounts)}
-			{/await}
+		<Card.Content class="p-3 pt-0 text-center text-lg font-bold tabular-nums sm:text-2xl">
+			{#if recordsStatus === 'loading'}
+				<Skeleton class="h-7 w-full" />
+			{:else if records}
+				{formatCompactCount(records.totals.workouts)}
+			{:else}
+				<span class="text-muted-foreground">—</span>
+			{/if}
 		</Card.Content>
 	</Card.Root>
-	<Card.Root class="bg-background">
-		<Card.Header class="flex p-4">
-			<Card.Title class="text-center text-sm font-medium">Exercises</Card.Title>
+	<Card.Root class="bg-background" data-testid="profile-total-volume">
+		<Card.Header class="flex p-3 pb-1">
+			<Card.Title class="text-center text-xs font-medium text-muted-foreground">Total volume</Card.Title>
 		</Card.Header>
-		<Card.Content class="p-4 pt-0 text-center text-2xl font-bold">
-			{#await data.userCounts.exercises}
-				<Skeleton class="h-8 w-full" />
-			{:then userCounts}
-				{formatNumber(userCounts)}
-			{/await}
+		<Card.Content class="p-3 pt-0 text-center text-lg font-bold tabular-nums sm:text-2xl">
+			{#if recordsStatus === 'loading'}
+				<Skeleton class="h-7 w-full" />
+			{:else if records}
+				{formatCompactCount(records.shelf.volume.total)} {unitLabel(records.homeWeightUnit)}
+			{:else}
+				<span class="text-muted-foreground">—</span>
+			{/if}
 		</Card.Content>
 	</Card.Root>
-	<Card.Root class="bg-background">
-		<Card.Header class="flex p-4">
-			<Card.Title class="text-center text-sm font-medium">Sets</Card.Title>
+	<Card.Root class="bg-background" data-testid="profile-total-reps">
+		<Card.Header class="flex p-3 pb-1">
+			<Card.Title class="text-center text-xs font-medium text-muted-foreground">Total reps</Card.Title>
 		</Card.Header>
-		<Card.Content class="p-4 pt-0 text-center text-2xl font-bold">
-			{#await data.userCounts.sets}
-				<Skeleton class="h-8 w-full" />
-			{:then userCounts}
-				{formatNumber(userCounts)}
-			{/await}
+		<Card.Content class="p-3 pt-0 text-center text-lg font-bold tabular-nums sm:text-2xl">
+			{#if recordsStatus === 'loading'}
+				<Skeleton class="h-7 w-full" />
+			{:else if records}
+				{formatCompactCount(records.totals.reps)}
+			{:else}
+				<span class="text-muted-foreground">—</span>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 </div>
 
 {#await data.workoutsForGraph}
-	<Skeleton class="h-40 w-full" />
+	<Skeleton class="mb-4 h-40 w-full" />
 {:then workouts}
 	<Card.Root class="mb-4 bg-background">
 		<Card.Content class="p-4">
@@ -78,3 +139,7 @@
 		</Card.Content>
 	</Card.Root>
 {/await}
+
+<div class="mb-6">
+	<ProfileRecords status={recordsStatus} {records} onRetry={loadRecords} />
+</div>

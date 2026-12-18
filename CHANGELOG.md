@@ -2,6 +2,16 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-18: Profile now shows lifetime totals, milestones, and personal records
+
+### Added
+
+- Below the activity graph, Profile now shows a compact **Milestones** card with the latest earned medal and next target for **Workouts**, **Total volume**, and **Total reps**, plus **Personal records** grouped into collapsible muscle categories (open by default) with archived badges and links to each exercise's **Stats** page.
+
+### Changed
+
+- Profile summary cards now show **Workouts**, **Total volume** (in your home unit), and **Total reps** from the same records calculation as your milestones, and future-dated workouts no longer appear on the activity graph.
+
 ## 2026-12-17: the two test jobs rebalanced again
 
 ### Tests
