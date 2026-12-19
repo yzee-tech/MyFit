@@ -2,6 +2,23 @@
 
 What changed in MyFit, newest first.
 
+## 2026-12-19: your records on the Profile
+
+### Profile
+
+- The Profile now shows your personal records. Each exercise you have beaten a best on is listed under its muscle
+  group (Cardio for runs and other timed exercises), newest first, with a medal for each record it holds: its type
+  (1RM, Weight, Set Volume and so on), the value and the day you set it. Archived exercises are still shown, marked
+  Archived, and tapping an exercise opens its Stats.
+- Above the records, a line says how many records you hold across how many exercises, and when the latest was set.
+- Milestones: your workout, volume and reps milestones as medals (tap one for the workout that reached it), and how
+  far the next one is ("Next: 25 workouts · 15 to go").
+- The three tiles at the top are now Workouts, Total volume (in your weight unit) and Total reps, the same numbers
+  the milestones count, in place of Workouts, Exercises and Sets.
+- A workout dated later than now (a phone with its clock set ahead) is no longer counted on the Profile, in the
+  tiles, the records or the activity graph, until its time comes.
+- If the records can't load, the Profile says so and offers Retry; the activity graph still shows.
+
 ## 2026-12-17: the two test jobs rebalanced again
 
 ### Tests

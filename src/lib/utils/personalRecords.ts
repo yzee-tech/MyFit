@@ -1069,6 +1069,30 @@ export function formatMilestoneSummary(row: PersonalRecordMilestoneRow, homeWeig
 	}
 }
 
+/** A milestone of the Profile's shelf, e.g. "50 workouts", "25k kg", "2.5k reps" (volume already in the home unit) */
+export function formatMilestoneThreshold(
+	counter: MilestoneType,
+	threshold: number,
+	homeWeightUnit: WeightUnit
+): string {
+	const unit: WeightUnit = isLevelUnit(homeWeightUnit) ? 'KG' : homeWeightUnit;
+	switch (counter) {
+		case 'workouts':
+			return `${compactThreshold(threshold)} ${threshold === 1 ? 'workout' : 'workouts'}`;
+		case 'volume':
+			return `${compactThreshold(threshold)} ${unitLabel(unit)}`;
+		case 'reps':
+			return `${compactThreshold(threshold)} reps`;
+	}
+}
+
+/** What is left to the next milestone, e.g. "8 to go", "7,500 kg to go": rounded up, so it never reads 0 */
+export function formatMilestoneToGo(counter: MilestoneType, total: number, next: number, homeWeightUnit: WeightUnit) {
+	const unit: WeightUnit = isLevelUnit(homeWeightUnit) ? 'KG' : homeWeightUnit;
+	const left = Math.max(1, Math.ceil(next - total)).toLocaleString('en-US');
+	return counter === 'volume' ? `${left} ${unitLabel(unit)} to go` : `${left} to go`;
+}
+
 const SHORT_WEEKDAY_MONTH_DAY = new Intl.DateTimeFormat('en-US', {
 	weekday: 'short',
 	month: 'short',

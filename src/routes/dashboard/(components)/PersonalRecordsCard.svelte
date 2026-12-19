@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import GoldMedal from '$lib/components/GoldMedal.svelte';
 	import H3 from '$lib/components/ui/typography/H3.svelte';
 	import { trpcSolo } from '$lib/trpc/client';
 	import {
@@ -75,16 +76,6 @@
 	});
 </script>
 
-{#snippet goldMedal()}
-	<svg class="mt-0.5 h-7 w-7 shrink-0" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-		<path d="M8.5 3.5h4.2l1.8 6.5h-3.6L8.5 3.5Z" fill="#2563eb" />
-		<path d="M19.5 3.5h-4.2l-1.8 6.5h3.6l2.4-6.5Z" fill="#3b82f6" />
-		<circle cx="14" cy="17.5" r="7.5" fill="#f59e0b" />
-		<circle cx="14" cy="17.5" r="6" fill="#fbbf24" />
-		<text x="14" y="21.2" text-anchor="middle" font-size="10.5" font-weight="800" fill="#78350f">1</text>
-	</svg>
-{/snippet}
-
 {#if result && result.rows.length > 0}
 	<div class="mb-6" data-testid="personal-records-section">
 		<div class="mb-3 flex items-center justify-between gap-2">
@@ -109,7 +100,7 @@
 							class="flex items-start gap-2.5 px-3 py-2.5 transition-colors hover:bg-muted/50"
 							data-testid="personal-record-row"
 						>
-							{@render goldMedal()}
+							<GoldMedal />
 							<div class="min-w-0 flex-1">
 								<div class="min-w-0 break-words text-sm font-semibold leading-snug text-foreground">
 									{row.headline}
@@ -150,7 +141,7 @@
 							class="flex items-start gap-2.5 px-3 py-2.5 transition-colors hover:bg-muted/50"
 							data-testid="personal-record-row"
 						>
-							{@render goldMedal()}
+							<GoldMedal />
 							<div class="min-w-0 flex-1">
 								<div class="min-w-0 break-words text-sm font-semibold leading-snug text-foreground">
 									{row.headline}
