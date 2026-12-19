@@ -167,7 +167,7 @@
 						<div class="flex shrink-0 items-center gap-2">
 							<button
 								type="button"
-								class="text-xs font-medium text-primary hover:underline"
+								class="text-xs font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
 								data-testid="profile-records-toggle-all"
 								onclick={toggleAllGroups}
 							>
