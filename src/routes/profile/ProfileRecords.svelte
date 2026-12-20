@@ -21,10 +21,14 @@
 	let {
 		status,
 		records,
+		refreshing = false,
+		refreshFailed = false,
 		onRetry
 	}: {
 		status: 'loading' | 'ready' | 'error';
 		records: ProfileRecords | null;
+		refreshing?: boolean;
+		refreshFailed?: boolean;
 		onRetry: () => void;
 	} = $props();
 
@@ -77,7 +81,7 @@
 	}
 </script>
 
-{#if status === 'loading'}
+{#if records === null && status === 'loading'}
 	<div class="space-y-4" data-testid="profile-records-loading">
 		<div class="space-y-2">
 			<Skeleton class="h-4 w-24" />
@@ -99,7 +103,7 @@
 			</Card.Root>
 		</div>
 	</div>
-{:else if status === 'error'}
+{:else if records === null && status === 'error'}
 	<Card.Root class="bg-background" role="alert" data-testid="profile-records-error">
 		<Card.Content class="space-y-2.5 p-4">
 			<h3 class="text-sm font-semibold text-foreground">Couldn't load your records</h3>
@@ -111,6 +115,18 @@
 	</Card.Root>
 {:else if records}
 	<div class="space-y-4">
+		{#if refreshFailed}
+			<div
+				class="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-xs text-muted-foreground"
+				role="status"
+				data-testid="profile-records-stale"
+			>
+				<span>Couldn't refresh records. Numbers shown may be out of date.</span>
+				<Button variant="outline" size="sm" class="h-7 shrink-0 px-2.5 text-xs" disabled={refreshing} onclick={onRetry}>
+					Retry
+				</Button>
+			</div>
+		{/if}
 		<!-- Milestones (latest earned per counter + next threshold, plain rows) -->
 		<div class="space-y-1.5" data-testid="profile-milestones">
 			<div class="flex items-center justify-between gap-2 px-0.5">

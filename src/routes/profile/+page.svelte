@@ -6,6 +6,7 @@
 	import { trpcSolo } from '$lib/trpc/client';
 	import type { ProfileRecords as ProfileRecordsData } from '$lib/utils/profileRecords';
 	import { unitLabel } from '$lib/utils/weightUnits';
+	import { browserTimeZone } from '$lib/utils/workoutUtils';
 	import { workoutOutbox } from '$lib/workoutOutbox.svelte';
 	import { onMount } from 'svelte';
 	import ProfileRecords from './ProfileRecords.svelte';
@@ -15,30 +16,36 @@
 
 	let recordsStatus = $state<'loading' | 'ready' | 'error'>('loading');
 	let records = $state<ProfileRecordsData | null>(null);
+	let refreshing = $state(false);
+	let refreshFailed = $state(false);
 	let mounted = $state(false);
 	let lastSyncedCount = 0;
 	let latestRequest = 0;
 
-	function browserTimeZone(): string | undefined {
-		try {
-			return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
-		} catch {
-			return undefined;
-		}
-	}
-
 	async function loadRecords() {
 		const mine = ++latestRequest;
-		recordsStatus = 'loading';
+		if (records !== null) {
+			refreshing = true;
+			refreshFailed = false;
+		} else {
+			recordsStatus = 'loading';
+			refreshFailed = false;
+		}
 		try {
 			const result = await trpcSolo().stats.profileRecords.query({ timeZone: browserTimeZone() });
 			if (mine !== latestRequest) return;
 			records = result;
 			recordsStatus = 'ready';
+			refreshing = false;
+			refreshFailed = false;
 		} catch {
 			if (mine !== latestRequest) return;
-			records = null;
-			recordsStatus = 'error';
+			refreshing = false;
+			if (records !== null) {
+				refreshFailed = true;
+			} else {
+				recordsStatus = 'error';
+			}
 		}
 	}
 
@@ -91,10 +98,10 @@
 			<Card.Title class="text-center text-xs font-medium text-muted-foreground">Workouts</Card.Title>
 		</Card.Header>
 		<Card.Content class="p-3 pt-0 text-center text-lg font-bold tabular-nums sm:text-2xl">
-			{#if recordsStatus === 'loading'}
-				<Skeleton class="h-7 w-full" />
-			{:else if records}
+			{#if records}
 				{formatCompactCount(records.totals.workouts)}
+			{:else if recordsStatus === 'loading'}
+				<Skeleton class="h-7 w-full" />
 			{:else}
 				<span class="text-muted-foreground">—</span>
 			{/if}
@@ -105,10 +112,10 @@
 			<Card.Title class="text-center text-xs font-medium text-muted-foreground">Total volume</Card.Title>
 		</Card.Header>
 		<Card.Content class="p-3 pt-0 text-center text-lg font-bold tabular-nums sm:text-2xl">
-			{#if recordsStatus === 'loading'}
-				<Skeleton class="h-7 w-full" />
-			{:else if records}
+			{#if records}
 				{formatCompactCount(records.shelf.volume.total)} {unitLabel(records.homeWeightUnit)}
+			{:else if recordsStatus === 'loading'}
+				<Skeleton class="h-7 w-full" />
 			{:else}
 				<span class="text-muted-foreground">—</span>
 			{/if}
@@ -119,10 +126,10 @@
 			<Card.Title class="text-center text-xs font-medium text-muted-foreground">Total reps</Card.Title>
 		</Card.Header>
 		<Card.Content class="p-3 pt-0 text-center text-lg font-bold tabular-nums sm:text-2xl">
-			{#if recordsStatus === 'loading'}
-				<Skeleton class="h-7 w-full" />
-			{:else if records}
+			{#if records}
 				{formatCompactCount(records.totals.reps)}
+			{:else if recordsStatus === 'loading'}
+				<Skeleton class="h-7 w-full" />
 			{:else}
 				<span class="text-muted-foreground">—</span>
 			{/if}
@@ -141,5 +148,5 @@
 {/await}
 
 <div class="mb-6">
-	<ProfileRecords status={recordsStatus} {records} onRetry={loadRecords} />
+	<ProfileRecords status={recordsStatus} {records} {refreshing} {refreshFailed} onRetry={loadRecords} />
 </div>

@@ -387,6 +387,129 @@ test('sending a queued workout while Profile is open updates both the tiles and 
 	await expect(page.getByText(`1 workout on ${DATES.today.popoverDate}`)).toBeVisible();
 });
 
+test('refreshing records after a queued workout keeps loaded tiles and records on screen through delay, failed refresh, and Retry', async ({
+	page,
+	userData
+}) => {
+	const [bench] = await Promise.all([
+		prisma.exercise.create({
+			data: { userId: userData.userId, name: 'Bench press', targetMuscleGroup: 'Chest' }
+		}),
+		prisma.exercise.create({
+			data: { userId: userData.userId, name: 'Dumbbell press', targetMuscleGroup: 'Chest' }
+		})
+	]);
+	// Two past workouts strictly before DATES.now -> 2 workouts, 1,120 kg, 16 reps, Bench press 80 kg medal
+	await seedExerciseWorkout(userData.userId, DATES.prevDayEvening, bench, [{ reps: 8, load: 60 }]);
+	await seedExerciseWorkout(userData.userId, new Date(DATES.sameDayMorning.getTime() - 2 * 3_600_000), bench, [
+		{ reps: 8, load: 80 }
+	]);
+
+	await page.goto('/profile');
+
+	await expect(page.getByTestId('profile-total-workouts')).toContainText('2');
+	await expect(page.getByTestId('profile-total-volume')).toContainText('1,120 kg');
+	await expect(page.getByTestId('profile-total-reps')).toContainText('16');
+	await expect(page.getByTestId('profile-record-exercise')).toContainText('Bench press');
+	await expect(page.getByTestId('profile-record-exercise')).toContainText('80 kg');
+
+	// Intercept only the background refresh (delay then fail) and the subsequent Retry (succeed)
+	let callCount = 0;
+	let markRefreshStarted!: () => void;
+	let releaseRefresh!: () => void;
+	const refreshStarted = new Promise<void>((resolve) => {
+		markRefreshStarted = resolve;
+	});
+	const refreshGate = new Promise<void>((resolve) => {
+		releaseRefresh = resolve;
+	});
+
+	await page.route('**/trpc/stats.profileRecords*', async (route) => {
+		callCount++;
+		if (callCount === 1) {
+			markRefreshStarted();
+			await refreshGate;
+			await route.abort('failed');
+			return;
+		}
+		await route.continue();
+	});
+
+	const clientId = createId();
+	const startedAt = DATES.sameDayMorning.toISOString();
+	const endedAt = new Date(DATES.sameDayMorning.getTime() + 45 * 60_000).toISOString();
+	await page.evaluate(
+		({ entry }) => {
+			localStorage.setItem('workoutOutbox:v1', JSON.stringify([entry]));
+			window.dispatchEvent(new StorageEvent('storage', { key: 'workoutOutbox:v1' }));
+		},
+		{
+			entry: {
+				clientId,
+				userId: userData.userId,
+				queuedAt: startedAt,
+				label: 'Morning workout',
+				state: 'waiting',
+				attempts: 0,
+				lastAttemptAt: null,
+				lastError: null,
+				request: {
+					clientId,
+					timeZone: 'America/Los_Angeles',
+					workoutData: {
+						startedAt,
+						endedAt,
+						routineName: null,
+						userBodyweight: 80,
+						countsForProgression: true
+					},
+					workoutExercises: [
+						{
+							name: 'Dumbbell press',
+							targetMuscleGroup: 'Chest',
+							customMuscleGroup: null,
+							bodyweightFraction: null,
+							setType: 'Straight',
+							repRangeStart: 8,
+							repRangeEnd: 12,
+							weightUnit: 'KG',
+							exerciseIndex: 0
+						}
+					],
+					workoutExercisesSets: [[{ setIndex: 0, reps: 10, load: 30, RIR: 2, skipped: false }]],
+					workoutExercisesMiniSets: [[[]]]
+				}
+			}
+		}
+	);
+
+	await page.getByRole('button', { name: 'Send now' }).click();
+	await refreshStarted;
+
+	// During the delayed refresh, loaded tiles and records stay visible (no skeleton flash)
+	await expect(page.getByTestId('profile-records-loading')).toHaveCount(0);
+	await expect(page.getByTestId('profile-total-workouts')).toContainText('2');
+	await expect(page.getByTestId('profile-total-volume')).toContainText('1,120 kg');
+	await expect(page.getByTestId('profile-record-exercise')).toContainText('Bench press');
+
+	// Release the refresh so it fails: keep loaded snapshot and show compact stale notice with Retry
+	releaseRefresh();
+	const staleBanner = page.getByTestId('profile-records-stale');
+	await expect(staleBanner).toBeVisible();
+	await expect(staleBanner).toContainText('may be out of date');
+	await expect(page.getByTestId('profile-records-error')).toHaveCount(0);
+	await expect(page.getByTestId('profile-total-workouts')).toContainText('2');
+	await expect(page.getByTestId('profile-total-volume')).toContainText('1,120 kg');
+	await expect(page.getByTestId('profile-record-exercise')).toContainText('Bench press');
+
+	// Clicking Retry recovers and updates the snapshot with the newly saved workout
+	await staleBanner.getByRole('button', { name: 'Retry' }).click();
+	await expect(staleBanner).toBeHidden();
+	await expect(page.getByTestId('profile-total-workouts')).toContainText('3');
+	await expect(page.getByTestId('profile-total-volume')).toContainText('1,420 kg');
+	await expect(page.getByTestId('profile-total-reps')).toContainText('26');
+});
+
 test('a custom muscle group named "constructor" starts open by default and collapses cleanly', async ({
 	page,
 	userData
