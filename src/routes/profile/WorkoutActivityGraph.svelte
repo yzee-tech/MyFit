@@ -20,22 +20,28 @@
 	const now = new Date();
 	const today = { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
 
-	// Create a map of local days to workout counts
-	const workoutsByDate = new Map<string, number>();
-
-	workouts.forEach((workout) => {
-		const dateKey = localDayKey(new Date(workout.startedAt));
-
-		workoutsByDate.set(dateKey, (workoutsByDate.get(dateKey) ?? 0) + 1);
-	});
-
-	// Grid data: 53 weeks × 7 days, today in the last column (the days are worked out as numbers in
+	// Calendar structure: 53 weeks × 7 days, today in the last column (the days are worked out as numbers in
 	// activityGraphWindow.ts, and only become a local Date here, for the cell's key and label)
-	const weeks = activityGraphWeeks(today).map((week) =>
+	const gridWeeks = activityGraphWeeks(today).map((week) =>
 		week.map(({ year, month, day }) => {
 			const date = new Date(year, month - 1, day);
-			return { date, count: workoutsByDate.get(localDayKey(date)) ?? 0 };
+			return { date, dayKey: localDayKey(date) };
 		})
+	);
+
+	// Create a reactive map of local days to workout counts so updates (e.g. a queued workout sent while
+	// Profile is open) refresh the grid and popovers without a full reload
+	let workoutsByDate = $derived.by(() => {
+		const map = new Map<string, number>();
+		for (const workout of workouts) {
+			const dateKey = localDayKey(new Date(workout.startedAt));
+			map.set(dateKey, (map.get(dateKey) ?? 0) + 1);
+		}
+		return map;
+	});
+
+	let weeks = $derived(
+		gridWeeks.map((week) => week.map(({ date, dayKey }) => ({ date, count: workoutsByDate.get(dayKey) ?? 0 })))
 	);
 
 	function getColor(count: number): string {
@@ -59,7 +65,7 @@
 	const monthLabels: { month: string; weekIndex: number }[] = [];
 
 	let currentMonth = -1;
-	weeks.forEach((week, index) => {
+	gridWeeks.forEach((week, index) => {
 		const firstDay = week[0];
 		const month = firstDay.date.getMonth();
 		if (month !== currentMonth && firstDay.date.getDate() <= 7) {

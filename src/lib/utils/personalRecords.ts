@@ -1045,7 +1045,7 @@ function ordinal(n: number): string {
 	}
 }
 
-function compactThreshold(n: number): string {
+export function compactThreshold(n: number): string {
 	if (n >= 1_000_000) {
 		const m = n / 1_000_000;
 		return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
