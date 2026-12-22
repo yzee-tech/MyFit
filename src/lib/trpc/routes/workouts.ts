@@ -51,6 +51,7 @@ import { userWeightSets } from '$lib/server/weightSets';
 import { z } from 'zod';
 import { blockMembershipForWorkoutInTx, lifecycleTestHooks, reconcileActiveBlock } from '$lib/server/blockLifecycle';
 import { ROUTINES_TRANSACTION_OPTIONS } from '$lib/server/blockCache';
+import { getWorkoutRecordBests } from '$lib/server/workoutRecordBests';
 
 /** What an app version too old to name its routine is told: reopening loads the current version */
 
@@ -1202,5 +1203,23 @@ export const workouts = t.router({
 			seenNames.add(exercise.name);
 			return true;
 		});
-	})
+	}),
+
+	/** Read-only baseline lookup for live in-workout record medals and alerts */
+	recordBests: t.procedure
+		.input(
+			z.strictObject({
+				exerciseNames: z.array(z.string().trim().min(1).max(200)).max(100),
+				workoutStartedAt: z.date().or(z.string().datetime()),
+				timeZone: z.string().max(100).optional().catch(undefined)
+			})
+		)
+		.query(({ ctx, input }) =>
+			getWorkoutRecordBests({
+				userId: ctx.userId,
+				exerciseNames: input.exerciseNames,
+				workoutStartedAt: new Date(input.workoutStartedAt),
+				timeZone: input.timeZone
+			})
+		)
 });

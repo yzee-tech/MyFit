@@ -19,7 +19,21 @@ import {
 } from '$lib/utils/workoutUtils';
 import type { Prisma } from '@prisma/client';
 import { createId } from '@paralleldrive/cuid2';
+import type { ExerciseLiveBaseline } from '$lib/utils/personalRecords';
 import type { FullWorkoutWithMesoData } from '../[workoutId]/+page.server';
+
+/** Persisted per-workout baseline cache and once-announced record keys for live alerts */
+export type PersistedLiveRecordState = {
+	/** `${userId}|${clientId ?? startedAtIso}` — identifies owner & workout for once-announced keys */
+	workoutKey: string;
+	/** `${workoutKey}|${startedAtIso}|${timeZone}|${localDayKey}` — invalidates baselines when anything changes */
+	baselineScopeKey: string;
+	homeWeightUnit: WeightUnit;
+	assistanceWeightSetIds: string[];
+	baselines: [string, ExerciseLiveBaseline][];
+	/** Keys `${exerciseName}\u0000${recordType}` already announced once in this workout */
+	announced: string[];
+};
 
 /** Where a saved workout that couldn't be opened is kept */
 const WORKOUT_BACKUP_KEY = 'workoutRunes:backup';
@@ -67,6 +81,10 @@ function createWorkoutRunes() {
 	let lastActivityAt: string | null = $state(null);
 	/** A past workout being edited, as loaded: leaving the edit asks to save only if it changed */
 	let editSnapshot: string | null = $state(null);
+	/** Optional live PR baseline cache & once-announced keys for this in-progress workout */
+	let liveRecordState: PersistedLiveRecordState | null = $state(null);
+	/** Stable identity for a live workout session so Save's ensureClientId() and retimes don't flicker scope */
+	let liveSessionId: string | null = $state(null);
 
 	let editingExerciseIndex: number | undefined = $state();
 	let editingExercise: RoutineExerciseTemplate | undefined = $state();
@@ -102,6 +120,30 @@ function createWorkoutRunes() {
 					measures = {},
 					lastActivityAt = null
 				} = saved);
+				liveSessionId = typeof saved.liveSessionId === 'string' ? saved.liveSessionId : null;
+				if (workoutData !== null && editingWorkoutId === null && liveSessionId === null) {
+					liveSessionId = createId();
+				}
+				const rawLive = saved.liveRecordState;
+				if (
+					rawLive &&
+					typeof rawLive === 'object' &&
+					typeof rawLive.workoutKey === 'string' &&
+					typeof rawLive.baselineScopeKey === 'string' &&
+					Array.isArray(rawLive.baselines) &&
+					Array.isArray(rawLive.announced)
+				) {
+					liveRecordState = {
+						workoutKey: rawLive.workoutKey,
+						baselineScopeKey: rawLive.baselineScopeKey,
+						homeWeightUnit: rawLive.homeWeightUnit === 'LB' ? 'LB' : 'KG',
+						assistanceWeightSetIds: Array.isArray(rawLive.assistanceWeightSetIds) ? rawLive.assistanceWeightSetIds : [],
+						baselines: rawLive.baselines,
+						announced: rawLive.announced
+					};
+				} else {
+					liveRecordState = null;
+				}
 			} catch {
 				// Never thrown away silently: kept as it was, under another key, and the person told
 				localStorage.setItem(WORKOUT_BACKUP_KEY, savedState);
@@ -127,7 +169,9 @@ function createWorkoutRunes() {
 				suggestionsFailed,
 				repsOnly,
 				measures,
-				lastActivityAt
+				lastActivityAt,
+				liveSessionId,
+				liveRecordState
 			})
 		);
 	}
@@ -142,6 +186,8 @@ function createWorkoutRunes() {
 		repsOnly = {};
 		measures = {};
 		lastActivityAt = null;
+		liveSessionId = null;
+		liveRecordState = null;
 		saveStoresToLocalStorage();
 	}
 
@@ -591,6 +637,8 @@ function createWorkoutRunes() {
 		repsOnly = {};
 		measures = {};
 		lastActivityAt = null;
+		liveSessionId = null;
+		liveRecordState = null;
 		loadRepsOnly(workout.workoutExercises.map((ex) => ex.name));
 		// Keep the logged measure, except an all-skipped row has no values to infer it from.
 		for (const ex of workout.workoutExercises) {
@@ -648,6 +696,16 @@ function createWorkoutRunes() {
 			lastActivityAt = value;
 			saveStoresToLocalStorage();
 		},
+		get liveSessionId() {
+			return liveSessionId;
+		},
+		get liveRecordState() {
+			return liveRecordState;
+		},
+		set liveRecordState(value) {
+			liveRecordState = value;
+			saveStoresToLocalStorage();
+		},
 		markActivity,
 		hasUnsavedEdits,
 		/** Whether a saved workout couldn't be opened; true only the first time it's asked */
@@ -670,6 +728,11 @@ function createWorkoutRunes() {
 		},
 		set workoutData(value) {
 			workoutData = value;
+			if (value !== null && editingWorkoutId === null && liveSessionId === null) {
+				liveSessionId = createId();
+			} else if (value === null) {
+				liveSessionId = null;
+			}
 			saveStoresToLocalStorage();
 		},
 		get workoutExercises() {

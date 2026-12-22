@@ -40,6 +40,9 @@
 	import TrashIcon from 'virtual:icons/lucide/trash-2';
 	import { toast } from 'svelte-sonner';
 	import { registerFollowCarrier, workoutRunes } from '../../workoutRunes.svelte';
+	import { liveRecords } from '../../liveRecords.svelte';
+	import RecordMedalIcon from '$lib/components/RecordMedalIcon.svelte';
+	import { formatPersonalRecordItem } from '$lib/utils/personalRecords';
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 
@@ -778,6 +781,7 @@
 	<span></span>
 	<span></span>
 	{#each exercise.sets as set, idx}
+		{@const setMedals = !editing && set.completed && !set.skipped ? liveRecords.setMedalsFor(exercise.name, idx) : []}
 		<form
 			class="contents"
 			novalidate
@@ -952,12 +956,46 @@
 					<CheckIcon />
 				{/if}
 			</Button>
-			<!-- Less often needed than the tick, so after it. A ticked set is done: its space stays, the button doesn't.
-			     Red once tapped: tap again to remove -->
+			<!-- Less often needed than the tick, so after it. A ticked set is done: its space stays, the button doesn't
+			     (or holds the crisp 26px medal when this set holds a live record). Red once tapped: tap again to remove -->
+			{#if setMedals.length > 0}
+				{@const distUnit = liveRecords.distanceUnitFor(exercise.name)}
+				{@const medalText = setMedals
+					.map((item) => formatPersonalRecordItem(item, liveRecords.homeWeightUnit, distUnit, true).valueText)
+					.join(' · ')}
+				<Popover.Root>
+					<Popover.Trigger asChild let:builder>
+						<button
+							use:builder.action
+							{...builder}
+							class="flex h-9 w-7 items-center justify-center justify-self-end p-0"
+							aria-label="New record on set {idx + 1} of {exercise.name}: {medalText}"
+							data-testid="{exercise.name}-set-{idx + 1}-medal"
+							type="button"
+						>
+							<RecordMedalIcon class="h-[26px] w-[26px] shrink-0" variant="star" />
+						</button>
+					</Popover.Trigger>
+					<Popover.Content align="end" class="w-60 p-2.5">
+						<p class="mb-1.5 text-xs font-semibold">New record · Set {idx + 1}</p>
+						<ul class="space-y-1 text-xs">
+							{#each setMedals as item (item.type)}
+								{@const fmt = formatPersonalRecordItem(item, liveRecords.homeWeightUnit, distUnit, true)}
+								<li>
+									<span class="font-medium">{fmt.valueText}</span>
+									<span class="text-muted-foreground"> · prev {fmt.prevText}</span>
+								</li>
+							{/each}
+						</ul>
+					</Popover.Content>
+				</Popover.Root>
+			{/if}
 			<Button
-				class="h-9 w-6 justify-self-end p-0.5 {armedSet === set ? '' : 'text-muted-foreground'} {set.completed
-					? 'invisible'
-					: ''}"
+				class="h-9 w-6 justify-self-end p-0.5 {armedSet === set ? '' : 'text-muted-foreground'} {setMedals.length > 0
+					? 'hidden'
+					: set.completed
+						? 'invisible'
+						: ''}"
 				aria-hidden={set.completed}
 				aria-label={armedSet === set
 					? `Tap again to remove set ${idx + 1} of ${exercise.name}`

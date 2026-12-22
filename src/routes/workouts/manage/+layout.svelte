@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { beforeNavigate, goto, invalidate } from '$app/navigation';
+	import { page } from '$app/stores';
 	import ResponsiveDialog from '$lib/components/ResponsiveDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import H2 from '$lib/components/ui/typography/H2.svelte';
@@ -10,9 +12,24 @@
 	import type { LayoutData } from './$types';
 	import { saveWorkoutEdits } from './saveWorkout';
 	import { workoutRunes } from './workoutRunes.svelte';
+	import { liveRecords } from './liveRecords.svelte';
 
 	let { children, data }: { children: Snippet<[LayoutData]>; data: LayoutData } = $props();
 	let editing = $derived(workoutRunes.editingWorkoutId !== null);
+	let currentUserId = $derived(
+		($page.data.session as { user?: { id?: string }; userId?: string } | null | undefined)?.user?.id ??
+			($page.data.session as { user?: { id?: string }; userId?: string } | null | undefined)?.userId ??
+			null
+	);
+
+	$effect(() => {
+		liveRecords.sync(currentUserId);
+	});
+
+	onMount(() => {
+		window.addEventListener('online', liveRecords.handleOnline);
+		return () => window.removeEventListener('online', liveRecords.handleOnline);
+	});
 
 	// Leaving an edit of a past workout (for a page outside these): unchanged, it just ends;
 	// changed, ask to save or discard first
@@ -70,6 +87,9 @@
 	<!-- Hidden but kept: it's the only H2 on these pages, so the outline goes H1 → H2 → H3 for screen readers -->
 	<h2 class="sr-only">Log workout</h2>
 {/if}
+<div class="sr-only" aria-live="polite" aria-atomic="true" data-testid="pr-live-region">
+	{liveRecords.politeAnnouncement}
+</div>
 {@render children(data)}
 
 <ResponsiveDialog cancelLabel="Keep editing" title="Save your changes?" bind:open={leaveDialogOpen}>

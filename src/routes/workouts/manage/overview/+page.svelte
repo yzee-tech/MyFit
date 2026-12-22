@@ -21,8 +21,18 @@
 	import { workoutOutbox, withTimeout } from '$lib/workoutOutbox.svelte';
 	import { classifyFailure, outboxLabel, type OutboxRequest, type OutboxState } from '$lib/utils/outbox';
 	import { keptScreen, keptToast, queueScreen } from '$lib/utils/finishScreen';
+	import RecordMedalIcon from '$lib/components/RecordMedalIcon.svelte';
+	import { formatPersonalRecordItem } from '$lib/utils/personalRecords';
+	import ChevronDown from 'virtual:icons/lucide/chevron-down';
+	import ChevronRight from 'virtual:icons/lucide/chevron-right';
+	import { liveRecords } from '../liveRecords.svelte';
 
 	let { data } = $props();
+
+	let editing = $derived(workoutRunes.editingWorkoutId !== null);
+	let recordsPeekOpen = $state(false);
+	let recordEntries = $derived(!editing ? liveRecords.summaryEntries : []);
+	let totalNewRecords = $derived(!editing ? liveRecords.totalMedalCount : 0);
 
 	const shouldShowQuote =
 		data.userSettings.motivationalQuotesEnabled && data.userSettings.quotesDisplayModes.includes('POST_WORKOUT');
@@ -277,6 +287,54 @@
 			/>
 		</Tabs.Content>
 	</Tabs.Root>
+
+	{#if totalNewRecords > 0}
+		<div class="mt-4 w-full rounded-md border bg-card" data-testid="finish-records-summary">
+			<button
+				class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
+				aria-expanded={recordsPeekOpen}
+				data-testid="finish-records-toggle"
+				onclick={() => (recordsPeekOpen = !recordsPeekOpen)}
+				type="button"
+			>
+				<RecordMedalIcon class="h-5 w-5 shrink-0" variant="star" />
+				<span class="mr-auto font-medium">
+					{totalNewRecords} new {totalNewRecords === 1 ? 'record' : 'records'} in this workout
+				</span>
+				<span class="flex items-center gap-0.5 text-xs font-medium text-muted-foreground">
+					{recordsPeekOpen ? 'Hide' : 'Show'}
+					{#if recordsPeekOpen}
+						<ChevronDown class="h-4 w-4" />
+					{:else}
+						<ChevronRight class="h-4 w-4" />
+					{/if}
+				</span>
+			</button>
+			{#if recordsPeekOpen}
+				<div class="border-t px-3 py-2" data-testid="finish-records-list">
+					<ul class="space-y-2 text-sm">
+						{#each recordEntries as entry (entry.exerciseName)}
+							<li>
+								<p class="font-medium leading-snug">{entry.exerciseName}</p>
+								<ul class="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
+									{#each entry.items as item (item.type)}
+										{@const fmt = formatPersonalRecordItem(item, liveRecords.homeWeightUnit, entry.distanceUnit, true)}
+										<li>
+											<span class="font-medium text-foreground">{fmt.valueText}</span>
+											<span> · prev {fmt.prevText}</span>
+										</li>
+									{/each}
+								</ul>
+							</li>
+						{/each}
+					</ul>
+					<p class="mt-2 border-t pt-1.5 text-xs text-muted-foreground">
+						Confirmed on Profile &amp; Dashboard once saved.
+					</p>
+				</div>
+			{/if}
+		</div>
+	{/if}
 
 	<div class="mt-4 flex w-full flex-col gap-1.5">
 		<Label for="workout-note">Workout note</Label>

@@ -27,6 +27,10 @@
 	import HistoryIcon from 'virtual:icons/lucide/history';
 	import ChartIcon from 'virtual:icons/lucide/chart-no-axes-column-increasing';
 	import { workoutRunes } from '../../workoutRunes.svelte';
+	import { liveRecords } from '../../liveRecords.svelte';
+	import RecordMedalIcon from '$lib/components/RecordMedalIcon.svelte';
+	import * as Popover from '$lib/components/ui/popover';
+	import { formatPersonalRecordItem, RECORD_SHORT_LABELS } from '$lib/utils/personalRecords';
 	import CompareComponent from './CompareComponent.svelte';
 	import SetsComponent from './SetsComponent.svelte';
 
@@ -139,11 +143,65 @@
 
 	// A past workout: fix what was logged (the exercise itself, or sets); no planning for it
 	let editingPast = $derived(workoutRunes.editingWorkoutId !== null);
+	let prAlert = $derived(!readOnly && !editingPast && !reordering ? liveRecords.alertFor(exercise.name) : null);
+	let sessionMedals = $derived(
+		!readOnly && !editingPast && !reordering ? liveRecords.sessionMedalsFor(exercise.name) : []
+	);
+	let distanceUnit = $derived(liveRecords.distanceUnitFor(exercise.name));
+	let sessionMedalAria = $derived(
+		sessionMedals.length > 0
+			? `New record: ${sessionMedals.map((item) => formatPersonalRecordItem(item, liveRecords.homeWeightUnit, distanceUnit, true).valueText).join(', ')}`
+			: ''
+	);
 </script>
 
 <div bind:this={card} class="flex flex-col gap-0.5 rounded-md border bg-card/50 p-2 backdrop-blur-sm">
 	<div class="flex items-start gap-1">
-		<span class="mr-auto min-w-0 break-words leading-snug">{exercise.name}</span>
+		<div class="mr-auto flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+			<span class="min-w-0 break-words leading-snug">{exercise.name}</span>
+			{#if prAlert}
+				<span
+					class="motion-safe:animate-in motion-safe:fade-in inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-amber-800 motion-safe:duration-200 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-300"
+					data-testid="{exercise.name}-pr-alert"
+				>
+					<RecordMedalIcon class="h-4 w-4 shrink-0" variant="star" />
+					<span class="whitespace-nowrap">{prAlert.label}</span>
+				</span>
+			{/if}
+			{#if sessionMedals.length > 0}
+				<Popover.Root>
+					<Popover.Trigger asChild let:builder>
+						<button
+							use:builder.action
+							{...builder}
+							class="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium leading-none text-amber-800 hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/15 dark:text-amber-200 dark:hover:bg-amber-400/25"
+							aria-label={sessionMedalAria}
+							data-testid="{exercise.name}-session-medal"
+							type="button"
+						>
+							<RecordMedalIcon class="h-4 w-4 shrink-0" variant="star" />
+							<span class="whitespace-nowrap">
+								{sessionMedals.length === 1
+									? RECORD_SHORT_LABELS[sessionMedals[0].type]
+									: `${RECORD_SHORT_LABELS[sessionMedals[0].type]} +${sessionMedals.length - 1}`}
+							</span>
+						</button>
+					</Popover.Trigger>
+					<Popover.Content align="start" class="w-60 p-2.5">
+						<p class="mb-1.5 text-xs font-semibold">New session record</p>
+						<ul class="space-y-1 text-xs">
+							{#each sessionMedals as item (item.type)}
+								{@const fmt = formatPersonalRecordItem(item, liveRecords.homeWeightUnit, distanceUnit, true)}
+								<li>
+									<span class="font-medium">{fmt.valueText}</span>
+									<span class="text-muted-foreground"> · prev {fmt.prevText}</span>
+								</li>
+							{/each}
+						</ul>
+					</Popover.Content>
+				</Popover.Root>
+			{/if}
+		</div>
 		{#if isLevelUnit(exercise.weightUnit)}
 			<span
 				class="mr-1 mt-0.5 shrink-0 rounded bg-secondary px-1.5 text-xs font-medium text-muted-foreground"
