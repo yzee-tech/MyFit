@@ -22,13 +22,25 @@
 			null
 	);
 
+	let pageHomeWeightUnit = $derived(
+		($page.data as { homeWeightUnit?: 'KG' | 'LB' | 'LEVEL' } | undefined)?.homeWeightUnit ?? null
+	);
+
 	$effect(() => {
-		liveRecords.sync(currentUserId);
+		liveRecords.sync(currentUserId, pageHomeWeightUnit === 'LEVEL' ? 'KG' : pageHomeWeightUnit);
 	});
 
 	onMount(() => {
 		window.addEventListener('online', liveRecords.handleOnline);
-		return () => window.removeEventListener('online', liveRecords.handleOnline);
+		window.addEventListener('focus', liveRecords.handleFocus);
+		window.addEventListener('storage', liveRecords.handleStorage);
+		document.addEventListener('visibilitychange', liveRecords.handleVisibilityChange);
+		return () => {
+			window.removeEventListener('online', liveRecords.handleOnline);
+			window.removeEventListener('focus', liveRecords.handleFocus);
+			window.removeEventListener('storage', liveRecords.handleStorage);
+			document.removeEventListener('visibilitychange', liveRecords.handleVisibilityChange);
+		};
 	});
 
 	// Leaving an edit of a past workout (for a page outside these): unchanged, it just ends;

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/stores';
 	import Button from '$lib/components/ui/button/button.svelte';
@@ -31,8 +31,18 @@
 
 	let editing = $derived(workoutRunes.editingWorkoutId !== null);
 	let recordsPeekOpen = $state(false);
-	let recordEntries = $derived(!editing ? liveRecords.summaryEntries : []);
-	let totalNewRecords = $derived(!editing ? liveRecords.totalMedalCount : 0);
+	let recordEntries = $derived(!editing && liveRecords.status === 'confirmed' ? liveRecords.summaryEntries : []);
+	let totalNewRecords = $derived(!editing && liveRecords.status === 'confirmed' ? liveRecords.totalMedalCount : 0);
+	let outboxBlockerState = $derived(!editing ? liveRecords.outboxBlockerState : 'none');
+	let blockedNamesText = $derived(liveRecords.blockedExerciseNames.join(', '));
+	let anyProfileOnly = $derived(recordEntries.some((e) => e.items.some((i) => i.onProfile && !i.onDashboard)));
+	let anyDashboardOnly = $derived(recordEntries.some((e) => e.items.some((i) => !i.onProfile && i.onDashboard)));
+
+	onMount(() => {
+		if (!editing && workoutRunes.workoutData !== null) {
+			liveRecords.revalidateForFinish();
+		}
+	});
 
 	const shouldShowQuote =
 		data.userSettings.motivationalQuotesEnabled && data.userSettings.quotesDisplayModes.includes('POST_WORKOUT');
@@ -288,8 +298,42 @@
 		</Tabs.Content>
 	</Tabs.Root>
 
+	{#if !editing && outboxBlockerState !== 'none'}
+		<div
+			class="mt-4 w-full rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground"
+			data-testid="finish-records-outbox-note"
+		>
+			{#if outboxBlockerState === 'needsAction'}
+				Personal records for {blockedNamesText} aren't checked yet because an earlier workout was refused or needs action
+				before sending. Saving still works.
+			{:else}
+				Personal records for {blockedNamesText} aren't checked yet while an earlier workout waits to send. Saving still works.
+			{/if}
+		</div>
+	{/if}
+
+	{#if !editing && liveRecords.status === 'loading'}
+		<div
+			class="mt-3 flex w-full items-center gap-2 rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground"
+			data-testid="finish-records-loading"
+		>
+			<LoaderCircle class="h-4 w-4 shrink-0 animate-spin" />
+			<span>Checking personal records…</span>
+		</div>
+	{:else if !editing && liveRecords.status === 'unavailable'}
+		<div
+			class="mt-3 flex w-full items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground"
+			data-testid="finish-records-unavailable"
+		>
+			<span>Couldn't check personal records right now. Saving still works.</span>
+			<Button data-testid="finish-records-retry" onclick={() => liveRecords.retry()} size="sm" variant="outline">
+				Retry
+			</Button>
+		</div>
+	{/if}
+
 	{#if totalNewRecords > 0}
-		<div class="mt-4 w-full rounded-md border bg-card" data-testid="finish-records-summary">
+		<div class="mt-3 w-full rounded-md border bg-card" data-testid="finish-records-summary">
 			<button
 				class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
 				aria-expanded={recordsPeekOpen}
@@ -313,15 +357,25 @@
 			{#if recordsPeekOpen}
 				<div class="border-t px-3 py-2" data-testid="finish-records-list">
 					<ul class="space-y-2 text-sm">
-						{#each recordEntries as entry (entry.exerciseName)}
+						{#each recordEntries as entry (entry.exerciseKey)}
 							<li>
 								<p class="font-medium leading-snug">{entry.exerciseName}</p>
 								<ul class="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
-									{#each entry.items as item (item.type)}
-										{@const fmt = formatPersonalRecordItem(item, liveRecords.homeWeightUnit, entry.distanceUnit, true)}
+									{#each entry.items as entryItem (entryItem.item.type)}
+										{@const fmt = formatPersonalRecordItem(
+											entryItem.item,
+											liveRecords.homeWeightUnit,
+											entry.distanceUnit,
+											true
+										)}
 										<li>
 											<span class="font-medium text-foreground">{fmt.valueText}</span>
 											<span> · prev {fmt.prevText}</span>
+											{#if entryItem.onProfile && !entryItem.onDashboard}
+												<span> · Profile only</span>
+											{:else if !entryItem.onProfile && entryItem.onDashboard}
+												<span> · Dashboard only</span>
+											{/if}
 										</li>
 									{/each}
 								</ul>
@@ -329,7 +383,16 @@
 						{/each}
 					</ul>
 					<p class="mt-2 border-t pt-1.5 text-xs text-muted-foreground">
-						Confirmed on Profile &amp; Dashboard once saved.
+						{#if !liveRecords.dashboardCutoffCovered}
+							Based on your history right now. Dashboard 7-day view wasn't checked because this phone's clock is ahead
+							of the server.
+						{:else if anyProfileOnly && !anyDashboardOnly}
+							Based on your history right now. Profile updates after you save.
+						{:else if anyDashboardOnly && !anyProfileOnly}
+							Based on your history right now. Dashboard updates after you save.
+						{:else}
+							Based on your history right now. Profile and Dashboard update after you save.
+						{/if}
 					</p>
 				</div>
 			{/if}

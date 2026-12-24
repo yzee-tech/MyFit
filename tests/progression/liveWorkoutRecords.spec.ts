@@ -1,27 +1,65 @@
 import { test, expect } from '@playwright/test';
 import {
-	buildExerciseLiveBaselines,
 	computePersonalRecords,
 	dayKeyInTimeZone,
-	evaluateLiveExerciseRecords,
-	type ExerciseLiveBaseline,
+	foldWorkoutsIntoBests,
+	formatPersonalRecordItem,
+	sameWhenShown,
+	walkExercisePersonalRecords,
 	type PersonalRecordWorkout
 } from '../../src/lib/utils/personalRecords';
+import { evaluateDraftRecordViews, type ResolvedServerExercise } from '../../src/lib/utils/liveWorkoutRecords';
+import { projectExerciseForSave } from '../../src/lib/utils/workoutSaveProjection';
 import {
 	PERSONAL_RECORDS_CACHE_VERSION,
 	readPersonalRecordsCache,
 	personalRecordsCacheKey
 } from '../../src/routes/dashboard/personalRecordsCache';
-import { toLiveRecordExercise } from '../../src/lib/utils/liveWorkoutRecords';
 import type { WorkoutExerciseInProgress } from '../../src/lib/utils/workoutUtils';
 
 const WINDOW = {
-	from: new Date(2026, 11, 1, 0, 0, 0),
-	to: new Date(2026, 11, 8, 0, 0, 0)
+	from: new Date(Date.UTC(2026, 11, 1, 0, 0, 0)),
+	to: new Date(Date.UTC(2026, 11, 8, 0, 0, 0))
 };
 
 function makeSet(load: number, reps: number, RIR = 0, extra: Record<string, unknown> = {}) {
 	return { load, reps, RIR, skipped: false, miniSets: [], ...extra };
+}
+
+function makeDraftExercise(
+	name: string,
+	sets: WorkoutExerciseInProgress['sets'],
+	extra: Partial<WorkoutExerciseInProgress> = {}
+): WorkoutExerciseInProgress {
+	return {
+		name,
+		targetMuscleGroup: 'Chest',
+		customMuscleGroup: null,
+		bodyweightFraction: null,
+		weightUnit: 'KG',
+		weightSetId: null,
+		setType: 'Straight',
+		repRangeStart: 5,
+		repRangeEnd: 10,
+		changeType: null,
+		changeAmount: null,
+		note: null,
+		sets,
+		...extra
+	};
+}
+
+function makeResolved(overrides: Partial<ResolvedServerExercise> = {}): ResolvedServerExercise {
+	return {
+		exerciseId: 'ex-1',
+		name: 'Bench',
+		bodyweightFraction: null,
+		repsOnly: false,
+		assisted: false,
+		measure: 'Reps',
+		distanceUnit: 'KM',
+		...overrides
+	};
 }
 
 function makeWorkout(
@@ -38,7 +76,7 @@ function makeWorkout(
 			name: string;
 			repsOnly: boolean;
 			assisted: boolean;
-			distanceUnit: 'KM' | 'MI' | null;
+			distanceUnit: 'KM' | 'MI' | 'M' | 'FT' | null;
 		} | null;
 	}>,
 	userBodyweight = 80
@@ -59,217 +97,622 @@ function makeWorkout(
 	};
 }
 
-test('first-day same-day improvements earn medals and merge 100 -> 105 -> 110 into 110 prev 100', () => {
-	const d1W1 = makeWorkout('w1', new Date(2026, 11, 2, 8, 0), [{ name: 'Bench', sets: [makeSet(100, 5, 1)] }]);
-	const single = computePersonalRecords([d1W1], WINDOW);
-	expect(single.rows).toHaveLength(0);
-
-	const d1W2 = makeWorkout('w2', new Date(2026, 11, 2, 13, 0), [{ name: 'Bench', sets: [makeSet(105, 5, 1)] }]);
-	const two = computePersonalRecords([d1W1, d1W2], WINDOW);
-	expect(two.rows).toHaveLength(1);
-	const twoRow = two.rows[0];
-	if (twoRow.kind !== 'exercise') throw new Error('expected exercise row');
-	const twoWeight = twoRow.items.find((i) => i.type === 'weight')!;
-	expect(twoWeight).toMatchObject({
-		type: 'weight',
-		valueKg: 105,
-		prevValueKg: 100,
-		prevAt: d1W1.startedAt instanceof Date ? d1W1.startedAt.toISOString() : d1W1.startedAt,
-		prevDayKey: '2026-12-02'
-	});
-
-	const d1W3 = makeWorkout('w3', new Date(2026, 11, 2, 18, 0), [{ name: 'Bench', sets: [makeSet(110, 5, 1)] }]);
-	const three = computePersonalRecords([d1W1, d1W2, d1W3], WINDOW);
-	expect(three.rows).toHaveLength(1);
-	const threeRow = three.rows[0];
-	if (threeRow.kind !== 'exercise') throw new Error('expected exercise row');
-	const threeWeight = threeRow.items.find((i) => i.type === 'weight')!;
-	expect(threeWeight).toMatchObject({
-		type: 'weight',
-		valueKg: 110,
-		prevValueKg: 100,
-		prevDayKey: '2026-12-02'
-	});
-
-	// Live workout #3 against baseline from W1 + W2 produces the exact same 110 prev 100
+test('first-day same-day improvements merge 100 -> 105 -> 110 into 110 prev 100 and emit no milestones', () => {
 	const dayKeyOf = dayKeyInTimeZone('UTC');
-	const w1Utc = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 8, 0)), [
-		{ name: 'Bench', sets: [makeSet(100, 5, 1)] }
-	]);
-	const w2Utc = makeWorkout('w2', new Date(Date.UTC(2026, 11, 2, 13, 0)), [
-		{ name: 'Bench', sets: [makeSet(105, 5, 1)] }
-	]);
-	const baselines = buildExerciseLiveBaselines({
-		historyWorkouts: [w1Utc, w2Utc],
-		workoutDayKey: '2026-12-02',
-		cutoff: new Date(Date.UTC(2026, 11, 2, 18, 0)),
-		dayKeyOf,
-		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: new Set()
-	});
-	const b = baselines.get('id:ex-1')!;
-	const live = evaluateLiveExerciseRecords({
-		exercise: {
-			exerciseId: 'ex-1',
-			name: 'Bench',
-			weightUnit: 'KG',
-			bodyweightFraction: null,
-			sets: [makeSet(110, 5, 1, { uiSetIndex: 0 })],
-			exercise: { name: 'Bench', repsOnly: false, assisted: false, distanceUnit: null }
-		},
+	const w1 = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 8, 0)), [{ name: 'Bench', sets: [makeSet(100, 5, 1)] }]);
+	const w2 = makeWorkout('w2', new Date(Date.UTC(2026, 11, 2, 13, 0)), [{ name: 'Bench', sets: [makeSet(105, 5, 1)] }]);
+
+	const walkedOnly = walkExercisePersonalRecords([w1], WINDOW, { dayKeyOf });
+	expect(walkedOnly).toHaveLength(0);
+
+	// 10 workouts in partial walk must still emit zero milestone rows
+	const tenWorkouts = Array.from({ length: 10 }, (_, i) =>
+		makeWorkout(`mw-${i}`, new Date(Date.UTC(2026, 11, 1, i, 0)), [{ name: 'Bench', sets: [makeSet(80, 5, 1)] }])
+	);
+	expect(walkExercisePersonalRecords(tenWorkouts, WINDOW, { dayKeyOf }).every((r) => r.kind === 'exercise')).toBe(true);
+
+	const res = evaluateDraftRecordViews({
+		clientId: 'draft-w3',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 18, 0)),
 		userBodyweightKg: 80,
-		baseline: {
-			exerciseId: 'ex-1',
-			bodyweightFraction: null,
-			repsOnly: false,
-			assisted: false,
-			measure: 'Reps',
-			distanceUnit: 'KM',
-			...b
-		},
+		exercises: [
+			makeDraftExercise('Bench', [{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: new Map([['Bench', makeResolved()]]),
 		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: new Set()
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [w1, w2],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 19, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
 	});
-	expect(live.allItems.find((i) => i.type === 'weight')).toMatchObject({
+
+	expect(res.liveByExerciseIndex.get(0)?.allItems.find((i) => i.type === 'weight')).toMatchObject({
 		type: 'weight',
 		valueKg: 110,
 		prevValueKg: 100,
 		prevDayKey: '2026-12-02'
+	});
+	expect(res.summaryEntries[0].items.find((i) => i.item.type === 'weight')).toMatchObject({
+		onProfile: true,
+		onDashboard: true,
+		suppressLiveAlert: false
 	});
 });
 
-test('same-day live comparison: yesterday 100, earlier today 110 keeps 105/110/110.004 quiet and alerts on 115', () => {
-	const dayKeyOf = dayKeyInTimeZone('UTC');
+test('both retime guards: 110 retimed before first-ever 100 and 105 retimed before 115 stay quiet', () => {
+	const firstEver100 = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 10, 0)), [
+		{ name: 'Squat', sets: [makeSet(100, 5, 1)] }
+	]);
+	const resolved = new Map([['Squat', makeResolved({ name: 'Squat' })]]);
+
+	const retimed110 = evaluateDraftRecordViews({
+		clientId: 'draft-early-110',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 8, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Squat', [{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: resolved,
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [firstEver100],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	expect(retimed110.totalMedalCount).toBe(0);
+	expect(retimed110.liveByExerciseIndex.size).toBe(0);
+
+	const saved115 = makeWorkout('w2', new Date(Date.UTC(2026, 11, 2, 11, 0)), [
+		{ name: 'Squat', sets: [makeSet(115, 5, 1)] }
+	]);
+	const retimed105 = evaluateDraftRecordViews({
+		clientId: 'draft-mid-105',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 30)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Squat', [{ reps: 5, load: 105, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: resolved,
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [firstEver100, saved115],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	expect(retimed105.totalMedalCount).toBe(0);
+	expect(retimed105.liveByExerciseIndex.size).toBe(0);
+});
+
+test('Profile-vs-Dashboard counterexample: 09:00=100, 10:00 draft=105, 11:00 saved=115, serverNow=12:00, phoneNow=10:30', () => {
+	const saved09 = makeWorkout('w-09', new Date(Date.UTC(2026, 11, 2, 9, 0)), [
+		{ name: 'Bench', sets: [makeSet(100, 5, 1)] }
+	]);
+	const saved11 = makeWorkout('w-11', new Date(Date.UTC(2026, 11, 2, 11, 0)), [
+		{ name: 'Bench', sets: [makeSet(115, 5, 1)] }
+	]);
+
+	const res = evaluateDraftRecordViews({
+		clientId: 'draft-10',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [{ reps: 5, load: 105, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: new Map([['Bench', makeResolved()]]),
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [saved09, saved11],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: {
+			from: new Date(Date.UTC(2026, 10, 26, 0, 0)),
+			to: new Date(Date.UTC(2026, 11, 2, 10, 30))
+		},
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+
+	expect(res.liveByExerciseIndex.size).toBe(0);
+	const weightItem = res.summaryEntries[0]?.items.find((i) => i.item.type === 'weight');
+	expect(weightItem).toMatchObject({ onProfile: false, onDashboard: true });
+	expect(weightItem?.item).toMatchObject({ valueKg: 105, prevValueKg: 100 });
+});
+
+test('reverse clock skew and future cutoff separate Profile from Dashboard accurately', () => {
+	const prior = makeWorkout('w-0', new Date(Date.UTC(2026, 11, 1, 9, 0)), [
+		{ name: 'Bench', sets: [makeSet(100, 5, 1)] }
+	]);
+	const resolved = new Map([['Bench', makeResolved()]]);
+
+	// Draft at 10:15, serverNow=10:00, phoneNow=10:30 -> Dashboard only
+	const skew = evaluateDraftRecordViews({
+		clientId: 'draft-skew',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 15)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: resolved,
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: {
+			from: new Date(Date.UTC(2026, 10, 26, 0, 0)),
+			to: new Date(Date.UTC(2026, 11, 2, 10, 30))
+		},
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	expect(skew.liveByExerciseIndex.size).toBe(0);
+	expect(skew.summaryEntries[0].items.every((i) => !i.onProfile && i.onDashboard)).toBe(true);
+
+	// Future draft past both serverNow & phoneNow -> nothing
+	const future = evaluateDraftRecordViews({
+		clientId: 'draft-future',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 15, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [{ reps: 5, load: 120, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: resolved,
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: {
+			from: new Date(Date.UTC(2026, 10, 26, 0, 0)),
+			to: new Date(Date.UTC(2026, 11, 2, 10, 30))
+		},
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	expect(future.totalMedalCount).toBe(0);
+});
+
+test('backdated 105 keeps Profile medal when later Day 3 workout is only 105.001 (sub-display gain)', () => {
+	const d1 = makeWorkout('w1', new Date(Date.UTC(2026, 11, 1, 10, 0)), [{ name: 'Bench', sets: [makeSet(100, 5, 1)] }]);
+	const d3 = makeWorkout('w3', new Date(Date.UTC(2026, 11, 3, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(105.001, 5, 1)] }
+	]);
+
+	const res = evaluateDraftRecordViews({
+		clientId: 'draft-d2',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [{ reps: 5, load: 105, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: new Map([['Bench', makeResolved()]]),
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [d1, d3],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 4, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+
+	expect(res.liveByExerciseIndex.get(0)?.allItems.find((i) => i.type === 'weight')).toMatchObject({
+		valueKg: 105,
+		prevValueKg: 100
+	});
+	expect(res.summaryEntries[0].items.find((i) => i.item.type === 'weight')).toMatchObject({
+		onProfile: true,
+		onDashboard: true,
+		suppressLiveAlert: false
+	});
+});
+
+test('historical draft outside 7-day Dashboard window is Profile only', () => {
+	const d1 = makeWorkout('w1', new Date(Date.UTC(2026, 10, 1, 10, 0)), [{ name: 'Bench', sets: [makeSet(100, 5, 1)] }]);
+	const res = evaluateDraftRecordViews({
+		clientId: 'draft-old',
+		startedAt: new Date(Date.UTC(2026, 10, 10, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: new Map([['Bench', makeResolved()]]),
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: foldWorkoutsIntoBests([d1], dayKeyInTimeZone('UTC'), new Set()),
+		dashboardInitialBests: foldWorkoutsIntoBests([d1], dayKeyInTimeZone('UTC'), new Set()),
+		recentWorkouts: [],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 5, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+
+	expect(res.summaryEntries[0].items.every((i) => i.onProfile && !i.onDashboard)).toBe(true);
+});
+
+test('tiny raw same-day gain (105 -> 105.001) suppresses live alert while keeping Finish stored attribution', () => {
 	const yesterday = makeWorkout('w0', new Date(Date.UTC(2026, 11, 1, 10, 0)), [
 		{ name: 'Squat', sets: [makeSet(100, 5, 1)] }
 	]);
-	const earlierToday = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 8, 0)), [
-		{ name: 'Squat', sets: [makeSet(110, 5, 1)] }
+	const earlierToday = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 9, 0)), [
+		{ name: 'Squat', sets: [makeSet(105, 5, 1)] }
 	]);
-	const b = buildExerciseLiveBaselines({
-		historyWorkouts: [yesterday, earlierToday],
-		workoutDayKey: '2026-12-02',
-		cutoff: new Date(Date.UTC(2026, 11, 2, 18, 0)),
-		dayKeyOf,
+
+	const res = evaluateDraftRecordViews({
+		clientId: 'draft-tiny',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Squat', [{ reps: 5, load: 105.001, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: new Map([['Squat', makeResolved({ name: 'Squat' })]]),
 		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: new Set()
-	}).get('id:ex-1')!;
-	const baseline: ExerciseLiveBaseline = {
-		exerciseId: 'ex-1',
-		bodyweightFraction: null,
-		repsOnly: false,
-		assisted: false,
-		measure: 'Reps',
-		distanceUnit: 'KM',
-		...b
-	};
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [yesterday, earlierToday],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
 
-	const evalLoad = (load: number) =>
-		evaluateLiveExerciseRecords({
-			exercise: {
-				exerciseId: 'ex-1',
-				name: 'Squat',
-				weightUnit: 'KG',
-				bodyweightFraction: null,
-				sets: [makeSet(load, 5, 1, { uiSetIndex: 0 })],
-				exercise: { name: 'Squat', repsOnly: false, assisted: false, distanceUnit: null }
-			},
-			userBodyweightKg: 80,
-			baseline,
-			homeWeightUnit: 'KG',
-			assistanceWeightSetIds: new Set()
-		});
-
-	expect(evalLoad(105).allItems).toEqual([]);
-	expect(evalLoad(110).allItems).toEqual([]);
-	// 110.004 rounds to 110 kg, same as earlier today's displayed winner -> stays quiet
-	expect(evalLoad(110.004).allItems.find((i) => i.type === 'weight')).toBeUndefined();
-	// 115 visibly beats earlier today's 110 and reports yesterday's 100 as prev
-	const win = evalLoad(115).allItems.find((i) => i.type === 'weight');
-	expect(win).toMatchObject({ type: 'weight', valueKg: 115, prevValueKg: 100, prevDayKey: '2026-12-01' });
+	expect(res.liveByExerciseIndex.get(0)?.allItems.find((i) => i.type === 'weight')).toBeUndefined();
+	expect(res.summaryEntries[0]?.items.find((i) => i.item.type === 'weight')).toMatchObject({
+		onProfile: true,
+		onDashboard: true,
+		suppressLiveAlert: true
+	});
 });
 
-test('hidden below-rounding gains advance raw baseline without earning a medal', () => {
-	// Across Day 1 first-day workouts: 100.000 -> 100.0004 (5×=500.002, hidden across all metrics) -> tie -> 100.006 (visible)
-	const dayKeyOf = dayKeyInTimeZone('UTC');
-	const w1 = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 8, 0)), [{ name: 'Press', sets: [makeSet(100, 5, 0)] }]);
-	const w2 = makeWorkout('w2', new Date(Date.UTC(2026, 11, 2, 10, 0)), [
-		{ name: 'Press', sets: [makeSet(100.0004, 5, 0)] }
+test('equal-startedAt tie-break with real clientId matches computePersonalRecords', () => {
+	const at = new Date(Date.UTC(2026, 11, 2, 10, 0));
+	const saved = makeWorkout('bbb-saved', at, [{ name: 'Bench', sets: [makeSet(100, 5, 1)] }]);
+	const resolved = new Map([['Bench', makeResolved()]]);
+
+	// 'aaa-draft' < 'bbb-saved' -> draft goes FIRST (sets baseline 110, earns 0 medals)
+	const earlierId = evaluateDraftRecordViews({
+		clientId: 'aaa-draft',
+		startedAt: at,
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: resolved,
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [saved],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	expect(earlierId.totalMedalCount).toBe(0);
+
+	// 'zzz-draft' > 'bbb-saved' -> draft goes SECOND (110 beats 100!)
+	const laterId = evaluateDraftRecordViews({
+		clientId: 'zzz-draft',
+		startedAt: at,
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: resolved,
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [saved],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	expect(laterId.liveByExerciseIndex.get(0)?.allItems.find((i) => i.type === 'weight')).toMatchObject({
+		valueKg: 110,
+		prevValueKg: 100
+	});
+});
+
+test('duplicate exercise occurrences map provenance cleanly and clientWorkoutSaved suppresses duplicates', () => {
+	const prior = makeWorkout('w0', new Date(Date.UTC(2026, 11, 1, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(100, 5, 1)] }
+	]);
+	const resolved = new Map([['Bench', makeResolved()]]);
+	const exercises = [
+		makeDraftExercise('Bench', [{ reps: 5, load: 90, RIR: 1, skipped: false, completed: true, miniSets: [] }]),
+		makeDraftExercise('Bench', [{ reps: 5, load: 115, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+	];
+
+	const res = evaluateDraftRecordViews({
+		clientId: 'draft-dup',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		userBodyweightKg: 80,
+		exercises,
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: resolved,
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+
+	expect(res.liveByExerciseIndex.get(0)).toBeUndefined();
+	expect(
+		res.liveByExerciseIndex
+			.get(1)
+			?.setMedalsByIndex.get(0)
+			?.map((i) => i.type)
+	).toEqual(['1rm', 'weight', 'setVolume']);
+	expect(res.summaryEntries).toHaveLength(1);
+
+	const already = evaluateDraftRecordViews({
+		clientId: 'draft-dup',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		userBodyweightKg: 80,
+		exercises,
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: resolved,
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: true,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	expect(already.alreadySaved).toBe(true);
+	expect(already.totalMedalCount).toBe(0);
+	expect(already.liveByExerciseIndex.size).toBe(0);
+});
+
+test('draft logging distance unit vs server display unit (KM -> MI quiet, reverse MI -> KM medals 4.828 km) and measure mismatch', () => {
+	const prior = makeWorkout('w0', new Date(Date.UTC(2026, 11, 1, 10, 0)), [
+		{
+			exerciseId: 'run-1',
+			name: 'Run',
+			sets: [makeSet(0, 0, 0, { distanceMeters: 4500, timeSeconds: 1200 })],
+			exercise: { name: 'Run', repsOnly: false, assisted: false, distanceUnit: 'MI' }
+		}
 	]);
 
-	const resHidden = computePersonalRecords(
-		[w1, w2],
-		{
-			from: new Date(Date.UTC(2026, 11, 1)),
-			to: new Date(Date.UTC(2026, 11, 5))
-		},
-		{ dayKeyOf }
-	);
-	expect(resHidden.rows).toHaveLength(0);
-
-	const b = buildExerciseLiveBaselines({
-		historyWorkouts: [w1, w2],
-		workoutDayKey: '2026-12-02',
-		cutoff: new Date(Date.UTC(2026, 11, 2, 14, 0)),
-		dayKeyOf,
+	// KM draft logs 3 km (3000 m) while server displayUnit is MI -> 3000 m < 4500 m -> quiet!
+	const kmToMi = evaluateDraftRecordViews({
+		clientId: 'd-km-mi',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Run', [
+				{ reps: 0, load: 0, RIR: 0, skipped: false, completed: true, timeSeconds: 900, distance: 3, miniSets: [] }
+			])
+		],
+		measureOf: () => ({ measure: 'DistanceTime', distanceUnit: 'KM' }),
+		resolvedByName: new Map([
+			['Run', makeResolved({ exerciseId: 'run-1', name: 'Run', measure: 'DistanceTime', distanceUnit: 'MI' })]
+		]),
 		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: new Set()
-	}).get('id:ex-1')!;
-	// Raw first-day baseline advanced to 100.0004 because no visible medal had been earned
-	expect(b.firstDayBests.weight?.value).toBe(100.0004);
-	expect(b.throughTodayBests.weight?.value).toBe(100.0004);
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	expect(kmToMi.totalMedalCount).toBe(0);
 
-	const baseline: ExerciseLiveBaseline = {
-		exerciseId: 'ex-1',
-		bodyweightFraction: null,
-		repsOnly: false,
-		assisted: false,
-		measure: 'Reps',
-		distanceUnit: 'KM',
-		...b
+	// Reverse MI draft logs 3 mi (4828.032 m) while server displayUnit is KM -> beats 4500 m, formats 4.828 km!
+	const miToKm = evaluateDraftRecordViews({
+		clientId: 'd-mi-km',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Run', [
+				{ reps: 0, load: 0, RIR: 0, skipped: false, completed: true, timeSeconds: 1200, distance: 3, miniSets: [] }
+			])
+		],
+		measureOf: () => ({ measure: 'DistanceTime', distanceUnit: 'MI' }),
+		resolvedByName: new Map([
+			['Run', makeResolved({ exerciseId: 'run-1', name: 'Run', measure: 'DistanceTime', distanceUnit: 'KM' })]
+		]),
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	const distItem = miToKm.liveByExerciseIndex.get(0)?.allItems[0];
+	expect(distItem).toMatchObject({ type: 'distance' });
+	expect(formatPersonalRecordItem(distItem!, 'KG', 'KM', true)).toEqual({
+		valueText: 'Distance 4.828 km',
+		prevText: '4.500 km',
+		deltaText: '+0.328 km'
+	});
+
+	// Measure mismatch (draft Reps vs server DistanceTime) skips cleanly
+	const mismatch = evaluateDraftRecordViews({
+		clientId: 'd-mismatch',
+		startedAt: new Date(Date.UTC(2026, 11, 2, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Run', [{ reps: 10, load: 100, RIR: 0, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: new Map([
+			['Run', makeResolved({ exerciseId: 'run-1', name: 'Run', measure: 'DistanceTime', distanceUnit: 'KM' })]
+		]),
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 2, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
+	});
+	expect(mismatch.measureMismatchIndices).toEqual([0]);
+	expect(mismatch.totalMedalCount).toBe(0);
+});
+
+test('distance precision unifies sameWhenShown and formatPersonalRecordItem (4,998 m -> 5,000 m and whole km)', () => {
+	const itemMetreGain = {
+		type: 'distance' as const,
+		valueMeters: 5000,
+		prevValueMeters: 4998,
+		prevAt: new Date(Date.UTC(2026, 11, 1)).toISOString(),
+		prevDayKey: '2026-12-01'
 	};
+	expect(sameWhenShown(itemMetreGain, 'KG', 'KM')).toBe(false);
+	expect(formatPersonalRecordItem(itemMetreGain, 'KG', 'KM', true)).toEqual({
+		valueText: 'Distance 5.000 km',
+		prevText: '4.998 km',
+		deltaText: '+0.002 km'
+	});
 
-	const tie = evaluateLiveExerciseRecords({
-		exercise: {
-			exerciseId: 'ex-1',
-			name: 'Press',
-			weightUnit: 'KG',
-			bodyweightFraction: null,
-			sets: [makeSet(100.0004, 5, 0, { uiSetIndex: 0 })],
-			exercise: { name: 'Press', repsOnly: false, assisted: false, distanceUnit: null }
-		},
-		userBodyweightKg: 80,
-		baseline,
-		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: new Set()
+	const wholeKm = {
+		type: 'distance' as const,
+		valueMeters: 6000,
+		prevValueMeters: 5000,
+		prevAt: new Date(Date.UTC(2026, 11, 1)).toISOString(),
+		prevDayKey: '2026-12-01'
+	};
+	expect(formatPersonalRecordItem(wholeKm, 'KG', 'KM', true)).toEqual({
+		valueText: 'Distance 6 km',
+		prevText: '5 km',
+		deltaText: '+1 km'
 	});
-	expect(tie.allItems.find((i) => i.type === 'weight')).toBeUndefined();
+});
 
-	const visible = evaluateLiveExerciseRecords({
-		exercise: {
-			exerciseId: 'ex-1',
-			name: 'Press',
-			weightUnit: 'KG',
-			bodyweightFraction: null,
-			sets: [makeSet(100.006, 5, 0, { uiSetIndex: 0 })],
-			exercise: { name: 'Press', repsOnly: false, assisted: false, distanceUnit: null }
-		},
-		userBodyweightKg: 80,
-		baseline,
-		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: new Set()
-	});
-	expect(visible.allItems.find((i) => i.type === 'weight')).toMatchObject({
-		type: 'weight',
-		valueKg: 100.006,
-		prevValueKg: 100.0004
-	});
+test('projectExerciseForSave keeps skipped [0,0,0] sets in save mode and excludes unticked sets/mini-sets in preview mode', () => {
+	const strengthEx = makeDraftExercise(
+		'Curl',
+		[
+			{
+				reps: 10,
+				load: 100,
+				RIR: 1,
+				skipped: true,
+				completed: true,
+				miniSets: [{ reps: 5, load: 50, RIR: 0, completed: true }]
+			},
+			{
+				reps: 10,
+				load: 45,
+				RIR: 1,
+				skipped: false,
+				completed: true,
+				miniSets: [
+					{ reps: 5, load: 25, RIR: 0, completed: true },
+					{ reps: 10, load: 25, RIR: 0, completed: false }
+				]
+			},
+			{ reps: 10, load: 200, RIR: 0, skipped: false, completed: false, miniSets: [] }
+		],
+		{ weightUnit: 'LB', setType: 'Drop' }
+	);
+
+	const saved = projectExerciseForSave(strengthEx, { measure: 'Reps', distanceUnit: null }, 0, 'save');
+	expect(saved.sets).toHaveLength(3);
+	expect(saved.sets[0]).toMatchObject({ reps: 0, load: 0, RIR: 0, skipped: true, setIndex: 0 });
+	expect(saved.miniSets[0][0]).toMatchObject({ reps: 0, load: 0, RIR: 0, miniSetIndex: 0 });
+
+	const preview = projectExerciseForSave(strengthEx, { measure: 'Reps', distanceUnit: null }, 0, 'preview');
+	expect(preview.sets).toHaveLength(1);
+	expect(preview.sets[0].uiSetIndex).toBe(1);
+	expect(preview.sets[0].miniSets).toHaveLength(1);
+	expect(preview.sets[0].load).toBeCloseTo(45 * 0.45359237, 5);
+	expect(preview.sets[0].miniSets[0].load).toBeCloseTo(25 * 0.45359237, 5);
+
+	// Skipped cardio set keeps [0,0,0] and omits timeSeconds/distanceMeters in save mode
+	const cardioEx = makeDraftExercise('Run', [
+		{ reps: 0, load: 0, RIR: 0, skipped: true, completed: true, timeSeconds: 100, distance: 1, miniSets: [] },
+		{ reps: 0, load: 0, RIR: 0, skipped: false, completed: true, timeSeconds: 1200, distance: 5, miniSets: [] }
+	]);
+	const savedCardio = projectExerciseForSave(cardioEx, { measure: 'DistanceTime', distanceUnit: 'KM' }, 1, 'save');
+	expect(savedCardio.sets[0]).toMatchObject({ reps: 0, load: 0, RIR: 0, skipped: true, setIndex: 0 });
+	expect('timeSeconds' in savedCardio.sets[0]).toBe(false);
+	expect('distanceMeters' in savedCardio.sets[0]).toBe(false);
+	expect(savedCardio.sets[1]).toMatchObject({ timeSeconds: 1200, distanceMeters: 5000, setIndex: 1 });
+	expect(typeof computePersonalRecords).toBe('function');
 });
 
 test('set-level vs session-level split, tie keeps first ticked set, and all 7 record types work', () => {
-	const dayKeyOf = dayKeyInTimeZone('UTC');
 	const assistanceIds = new Set(['ws-assist']);
-
 	const prior = makeWorkout('w0', new Date(Date.UTC(2026, 11, 1, 10, 0)), [
 		{ exerciseId: 'e-str', name: 'Bench', sets: [makeSet(100, 5, 1)] },
 		{
@@ -300,175 +743,84 @@ test('set-level vs session-level split, tie keeps first ticked set, and all 7 re
 		}
 	]);
 
-	const baselines = buildExerciseLiveBaselines({
-		historyWorkouts: [prior],
-		workoutDayKey: '2026-12-03',
-		cutoff: new Date(Date.UTC(2026, 11, 3, 12, 0)),
-		dayKeyOf,
-		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: assistanceIds
-	});
-
-	const getBase = (id: string, extra: Partial<ExerciseLiveBaseline> = {}): ExerciseLiveBaseline => ({
-		exerciseId: id,
-		bodyweightFraction: null,
-		repsOnly: false,
-		assisted: false,
-		measure: 'Reps',
-		distanceUnit: 'KM',
-		...baselines.get(`id:${id}`)!,
-		...extra
-	});
-
-	// Strength: two identical winning sets -> FIRST ticked set (uiSetIndex 0) wins all set-level medals
-	const str = evaluateLiveExerciseRecords({
-		exercise: {
-			exerciseId: 'e-str',
-			name: 'Bench',
-			weightUnit: 'KG',
-			bodyweightFraction: null,
-			sets: [makeSet(110, 5, 1, { uiSetIndex: 0 }), makeSet(110, 5, 1, { uiSetIndex: 1 })],
-			exercise: { name: 'Bench', repsOnly: false, assisted: false, distanceUnit: null }
-		},
+	const res = evaluateDraftRecordViews({
+		clientId: 'd-all',
+		startedAt: new Date(Date.UTC(2026, 11, 3, 10, 0)),
 		userBodyweightKg: 80,
-		baseline: getBase('e-str'),
+		exercises: [
+			makeDraftExercise('Bench', [
+				{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] },
+				{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] }
+			]),
+			makeDraftExercise('Pullup', [{ reps: 12, load: 0, RIR: 0, skipped: false, completed: true, miniSets: [] }]),
+			makeDraftExercise('Machine', [{ reps: 12, load: 6, RIR: 0, skipped: false, completed: true, miniSets: [] }], {
+				weightUnit: 'LEVEL'
+			}),
+			makeDraftExercise(
+				'Assisted Dip',
+				[{ reps: 12, load: -10, RIR: 0, skipped: false, completed: true, miniSets: [] }],
+				{ weightSetId: 'ws-assist', bodyweightFraction: 1 }
+			),
+			makeDraftExercise('Run', [
+				{ reps: 0, load: 0, RIR: 0, skipped: false, completed: true, distance: 2, timeSeconds: 1200, miniSets: [] },
+				{ reps: 0, load: 0, RIR: 0, skipped: false, completed: true, distance: 4, timeSeconds: 1800, miniSets: [] }
+			]),
+			makeDraftExercise('Plank', [
+				{ reps: 0, load: 0, RIR: 0, skipped: false, completed: true, timeSeconds: 90, miniSets: [] }
+			])
+		],
+		measureOf: (name) =>
+			name === 'Run'
+				? { measure: 'DistanceTime', distanceUnit: 'MI' }
+				: name === 'Plank'
+					? { measure: 'Time', distanceUnit: null }
+					: { measure: 'Reps', distanceUnit: null },
+		resolvedByName: new Map([
+			['Bench', makeResolved({ exerciseId: 'e-str', name: 'Bench' })],
+			['Pullup', makeResolved({ exerciseId: 'e-rep', name: 'Pullup', repsOnly: true })],
+			['Machine', makeResolved({ exerciseId: 'e-lvl', name: 'Machine' })],
+			['Assisted Dip', makeResolved({ exerciseId: 'e-ast', name: 'Assisted Dip', bodyweightFraction: 1 })],
+			['Run', makeResolved({ exerciseId: 'e-run', name: 'Run', measure: 'DistanceTime', distanceUnit: 'MI' })],
+			['Plank', makeResolved({ exerciseId: 'e-plk', name: 'Plank', measure: 'Time' })]
+		]),
 		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: assistanceIds
+		assistanceWeightSetIds: assistanceIds,
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: new Date(Date.UTC(2026, 11, 3, 12, 0)),
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardUtcOffsetMinutes: 0,
+		dashboardCutoffCovered: true
 	});
-	expect(str.setMedalsByIndex.get(0)?.map((i) => i.type)).toEqual(['1rm', 'weight', 'setVolume']);
-	expect(str.setMedalsByIndex.get(1)).toBeUndefined();
-	expect(str.sessionMedals.map((i) => i.type)).toEqual(['sessionVolume', 'sessionReps']);
 
-	// Reps-only, LEVEL, assisted -> sessionReps ONLY (on card header, zero set-level medals)
-	for (const [id, name, unit, weightSetId, load, repsOnly] of [
-		['e-rep', 'Pullup', 'KG', null, 0, true],
-		['e-lvl', 'Machine', 'LEVEL', null, 6, false],
-		['e-ast', 'Assisted Dip', 'KG', 'ws-assist', -10, false]
-	] as const) {
-		const res = evaluateLiveExerciseRecords({
-			exercise: {
-				exerciseId: id,
-				name,
-				weightUnit: unit,
-				bodyweightFraction: id === 'e-ast' ? 1 : null,
-				weightSetId,
-				sets: [makeSet(load, 12, 0, { uiSetIndex: 0 })],
-				exercise: { name, repsOnly, assisted: false, distanceUnit: null }
-			},
-			userBodyweightKg: 80,
-			baseline: getBase(id, { repsOnly, bodyweightFraction: id === 'e-ast' ? 1 : null }),
-			homeWeightUnit: 'KG',
-			assistanceWeightSetIds: assistanceIds
-		});
-		expect(res.setMedalsByIndex.size, name).toBe(0);
-		expect(
-			res.sessionMedals.map((i) => i.type),
-			name
-		).toEqual(['sessionReps']);
+	expect(
+		res.liveByExerciseIndex
+			.get(0)
+			?.setMedalsByIndex.get(0)
+			?.map((i) => i.type)
+	).toEqual(['1rm', 'weight', 'setVolume']);
+	expect(res.liveByExerciseIndex.get(0)?.setMedalsByIndex.get(1)).toBeUndefined();
+	expect(res.liveByExerciseIndex.get(0)?.sessionMedals.map((i) => i.type)).toEqual(['sessionVolume', 'sessionReps']);
+
+	for (const idx of [1, 2, 3]) {
+		expect(res.liveByExerciseIndex.get(idx)?.setMedalsByIndex.size).toBe(0);
+		expect(res.liveByExerciseIndex.get(idx)?.sessionMedals.map((i) => i.type)).toEqual(['sessionReps']);
 	}
-
-	// DistanceTime -> distance only (second interval wins)
-	const run = evaluateLiveExerciseRecords({
-		exercise: {
-			exerciseId: 'e-run',
-			name: 'Run',
-			weightUnit: 'KG',
-			bodyweightFraction: null,
-			sets: [
-				makeSet(0, 0, 0, { uiSetIndex: 0, distanceMeters: 4000, timeSeconds: 1200 }),
-				makeSet(0, 0, 0, { uiSetIndex: 1, distanceMeters: 6000, timeSeconds: 1800 })
-			],
-			exercise: { name: 'Run', repsOnly: false, assisted: false, distanceUnit: 'MI' }
-		},
-		userBodyweightKg: 80,
-		baseline: getBase('e-run', { measure: 'DistanceTime', distanceUnit: 'MI' }),
-		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: assistanceIds
-	});
-	expect(run.setMedalsByIndex.get(1)?.map((i) => i.type)).toEqual(['distance']);
-	expect(run.sessionMedals).toEqual([]);
-
-	// Time -> duration only
-	const plank = evaluateLiveExerciseRecords({
-		exercise: {
-			exerciseId: 'e-plk',
-			name: 'Plank',
-			weightUnit: 'KG',
-			bodyweightFraction: null,
-			sets: [makeSet(0, 0, 0, { uiSetIndex: 0, timeSeconds: 90 })],
-			exercise: { name: 'Plank', repsOnly: false, assisted: false, distanceUnit: null }
-		},
-		userBodyweightKg: 80,
-		baseline: getBase('e-plk', { measure: 'Time' }),
-		homeWeightUnit: 'KG',
-		assistanceWeightSetIds: assistanceIds
-	});
-	expect(plank.setMedalsByIndex.get(0)?.map((i) => i.type)).toEqual(['duration']);
-	expect(plank.sessionMedals).toEqual([]);
-});
-
-test('toLiveRecordExercise excludes unticked sets, skipped sets, and unticked mini-sets while preserving uiSetIndex', () => {
-	const ex: WorkoutExerciseInProgress = {
-		name: 'Curl',
-		targetMuscleGroup: 'Biceps',
-		customMuscleGroup: null,
-		bodyweightFraction: null,
-		weightUnit: 'LB',
-		weightSetId: null,
-		setType: 'Drop',
-		repRangeStart: 8,
-		repRangeEnd: 12,
-		changeType: null,
-		changeAmount: null,
-		note: null,
-		sets: [
-			{
-				reps: 10,
-				load: 100,
-				RIR: 1,
-				skipped: true,
-				completed: true,
-				miniSets: []
-			},
-			{
-				reps: 10,
-				load: 45,
-				RIR: 1,
-				skipped: false,
-				completed: true,
-				miniSets: [
-					{ reps: 5, load: 25, RIR: 0, completed: true },
-					{ reps: 10, load: 25, RIR: 0, completed: false } // must be ignored!
-				]
-			},
-			{
-				reps: 10,
-				load: 200,
-				RIR: 0,
-				skipped: false,
-				completed: false, // must be ignored!
-				miniSets: []
-			}
-		]
-	};
-	const baseline: ExerciseLiveBaseline = {
-		exerciseId: 'curl-1',
-		bodyweightFraction: null,
-		repsOnly: false,
-		assisted: false,
-		measure: 'Reps',
-		distanceUnit: 'KM',
-		preDayBests: {},
-		firstDayBests: {},
-		throughTodayBests: {},
-		savedTodayMedals: {}
-	};
-	const canonical = toLiveRecordExercise(ex, baseline)!;
-	expect(canonical.sets).toHaveLength(1);
-	expect(canonical.sets[0].uiSetIndex).toBe(1);
-	expect(canonical.sets[0].miniSets).toHaveLength(1);
-	expect(canonical.sets[0].load).toBeCloseTo(45 * 0.45359237, 5);
-	expect(canonical.sets[0].miniSets[0].load).toBeCloseTo(25 * 0.45359237, 5);
+	expect(
+		res.liveByExerciseIndex
+			.get(4)
+			?.setMedalsByIndex.get(1)
+			?.map((i) => i.type)
+	).toEqual(['distance']);
+	expect(
+		res.liveByExerciseIndex
+			.get(5)
+			?.setMedalsByIndex.get(0)
+			?.map((i) => i.type)
+	).toEqual(['duration']);
 });
 
 test('dashboard cache version is bumped to 2 and ignores version 1 entries', () => {
@@ -498,4 +850,80 @@ test('dashboard cache version is bumped to 2 and ignores version 1 entries', () 
 		})
 	);
 	expect(readPersonalRecordsCache(storage, 'u1', WINDOW.from, WINDOW.to, 'KG')).toBeNull();
+});
+
+test('midnight and DST transition (America/New_York spring-forward) match computePersonalRecords and Profile day keys', () => {
+	// US DST spring-forward 2026: Sunday March 8 at 02:00 EST (07:00Z) -> 03:00 EDT.
+	// 2026-03-07T04:00:00Z is still Friday 2026-03-06 23:00 EST in New York (Saturday in UTC).
+	const nyDayKeyOf = dayKeyInTimeZone('America/New_York');
+	const fridayLateEst = new Date('2026-03-07T04:00:00.000Z');
+	const fridayEarlierEst = new Date('2026-03-06T20:00:00.000Z');
+	const sundayAfterDst = new Date('2026-03-08T07:30:00.000Z'); // 2026-03-08 03:30 EDT
+
+	expect(nyDayKeyOf(fridayEarlierEst)).toBe('2026-03-06');
+	expect(nyDayKeyOf(fridayLateEst)).toBe('2026-03-06');
+	expect(nyDayKeyOf(sundayAfterDst)).toBe('2026-03-08');
+
+	// Local day starts in America/New_York for Mar 2..8, 2026 (EST = UTC-5 through Mar 7, EDT = UTC-4 on Mar 8)
+	const nyDays = [
+		{ key: '2026-03-02', start: new Date('2026-03-02T05:00:00.000Z') },
+		{ key: '2026-03-03', start: new Date('2026-03-03T05:00:00.000Z') },
+		{ key: '2026-03-04', start: new Date('2026-03-04T05:00:00.000Z') },
+		{ key: '2026-03-05', start: new Date('2026-03-05T05:00:00.000Z') },
+		{ key: '2026-03-06', start: new Date('2026-03-06T05:00:00.000Z') },
+		{ key: '2026-03-07', start: new Date('2026-03-07T05:00:00.000Z') },
+		{ key: '2026-03-08', start: new Date('2026-03-08T05:00:00.000Z') }
+	];
+	const dstWindow = {
+		from: new Date('2026-03-02T05:00:00.000Z'),
+		to: new Date('2026-03-08T15:00:00.000Z')
+	};
+
+	const w1 = makeWorkout('w1', fridayEarlierEst, [{ name: 'Bench', sets: [makeSet(100, 5, 1)] }]);
+	const w2 = makeWorkout('w2', fridayLateEst, [{ name: 'Bench', sets: [makeSet(105, 5, 1)] }]);
+
+	// In New York, w2 is STILL on the same first day (2026-03-06) as w1; w3 after DST is on 2026-03-08
+	const preview = evaluateDraftRecordViews({
+		clientId: 'draft-w3',
+		startedAt: sundayAfterDst,
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] }])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: new Map([['Bench', makeResolved()]]),
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [w1, w2],
+		timeZone: 'America/New_York',
+		serverNow: new Date('2026-03-08T15:00:00.000Z'),
+		clientWorkoutSaved: false,
+		dashboardWindow: dstWindow,
+		dashboardDays: nyDays,
+		dashboardUtcOffsetMinutes: 240,
+		dashboardCutoffCovered: true
+	});
+
+	const saved = computePersonalRecords(
+		[w1, w2, makeWorkout('draft-w3', sundayAfterDst, [{ name: 'Bench', sets: [makeSet(110, 5, 1)] }])],
+		dstWindow,
+		{ days: nyDays, utcOffsetMinutes: 240 }
+	);
+	const savedSunday = saved.rows.find((r) => r.kind === 'exercise' && r.dayKey === '2026-03-08');
+	expect(savedSunday?.kind === 'exercise' && savedSunday.items.find((i) => i.type === 'weight')).toMatchObject({
+		valueKg: 110,
+		prevValueKg: 105,
+		prevDayKey: '2026-03-06'
+	});
+	expect(preview.summaryEntries[0].items.find((i) => i.item.type === 'weight')).toMatchObject({
+		onProfile: true,
+		onDashboard: true,
+		item: {
+			valueKg: 110,
+			prevValueKg: 105,
+			prevDayKey: '2026-03-06'
+		}
+	});
 });

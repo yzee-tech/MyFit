@@ -1,31 +1,48 @@
 /**
- * Live in-workout personal record evaluation, scoped baseline caching, and once-per-exercise/type
- * alert pills. Disabled completely when editing a past workout (`editingWorkoutId !== null`).
+ * Live in-workout personal record evaluation, generation-keyed server revalidation (never storing
+ * baselines in localStorage), reactive workoutOutbox hard-blocking, and once-per-exercise/type
+ * accessible alert pills. Disabled completely when editing a past workout (`editingWorkoutId !== null`).
  */
 import { browser } from '$app/environment';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { trpcSolo } from '$lib/trpc/client';
 import { workoutOutbox } from '$lib/workoutOutbox.svelte';
+import { OUTBOX_KEY } from '$lib/utils/outbox';
+import {
+	evaluateDraftRecordViews,
+	type EvaluatedDraftRecordViews,
+	type FinishRecordSummaryEntry,
+	type LiveExerciseMedalBucket,
+	type ResolvedServerExercise
+} from '$lib/utils/liveWorkoutRecords';
 import {
 	dayKeyInTimeZone,
-	evaluateLiveExerciseRecords,
 	formatPersonalRecordItem,
+	personalRecordsDays,
+	personalRecordsWindow,
 	RECORD_SHORT_LABELS,
-	type ExerciseLiveBaseline,
-	type LiveExerciseRecordResult,
+	type ExerciseBests,
 	type PersonalRecordItem,
-	type PersonalRecordType
+	type PersonalRecordsDay,
+	type PersonalRecordType,
+	type PersonalRecordWorkout
 } from '$lib/utils/personalRecords';
-import { toLiveRecordExercise } from '$lib/utils/liveWorkoutRecords';
 import type { DistanceUnit, WeightUnit } from '$lib/utils/prismaEnums';
+import { isLevelUnit } from '$lib/utils/weightUnits';
 import { browserTimeZone } from '$lib/utils/workoutUtils';
-import { workoutRunes, type PersistedLiveRecordState } from './workoutRunes.svelte';
+import { workoutRunes } from './workoutRunes.svelte';
 
 const ALERT_DURATION_MS = 4500;
+const AUTO_RETRY_DELAY_MS = 600;
 const ANNOUNCED_SEP = '\u0000';
 
+export type LiveRecordStatus = 'idle' | 'loading' | 'confirmed' | 'unavailable';
+export type OutboxBlockerState = 'none' | 'waiting' | 'needsAction';
+
 export type ActiveRecordAlert = {
+	exerciseIndex: number;
+	exerciseName: string;
 	leadType: PersonalRecordType;
 	extraCount: number;
 	label: string;
@@ -33,20 +50,49 @@ export type ActiveRecordAlert = {
 	shownAt: number;
 };
 
-export type LiveWorkoutRecordSummaryEntry = {
+type AnnouncementPart = {
+	exerciseIndex: number;
 	exerciseName: string;
-	distanceUnit: DistanceUnit;
-	items: PersonalRecordItem[];
+	type: PersonalRecordType;
+	valueText: string;
 };
 
-const EMPTY_RESULT: LiveExerciseRecordResult = {
-	setMedalsByIndex: new Map(),
-	sessionMedals: [],
-	allItems: []
+type ServerRecordSnapshot = {
+	scopeKey: string;
+	outboxFingerprint: string;
+	loadedNames: Set<string>;
+	homeWeightUnit: WeightUnit;
+	assistanceWeightSetIds: Set<string>;
+	serverNow: Date;
+	clientWorkoutSaved: boolean;
+	dashboardCutoffCovered: boolean;
+	resolvedByName: Map<string, ResolvedServerExercise>;
+	profileInitialBests: Map<string, ExerciseBests>;
+	dashboardInitialBests: Map<string, ExerciseBests>;
+	recentWorkouts: PersonalRecordWorkout[];
+	dashboardWindow: { from: Date; to: Date };
+	dashboardDays: PersonalRecordsDay[];
+	dashboardUtcOffsetMinutes: number;
 };
 
-function announcedKey(exerciseName: string, type: PersonalRecordType): string {
-	return `${exerciseName}${ANNOUNCED_SEP}${type}`;
+type ComputedOutboxInfo = {
+	fingerprint: string;
+	stateByExerciseName: Map<string, 'waiting' | 'needsAction'>;
+	blockedNamesSet: Set<string>;
+};
+
+const EMPTY_EVAL: EvaluatedDraftRecordViews = {
+	alreadySaved: false,
+	liveByExerciseIndex: new Map(),
+	summaryEntries: [],
+	totalMedalCount: 0,
+	suppressedLiveKeys: new Set(),
+	measureMismatchIndices: [],
+	distanceUnitByExerciseIndex: new Map()
+};
+
+function announcedKey(exerciseKey: string, type: PersonalRecordType): string {
+	return `${exerciseKey}${ANNOUNCED_SEP}${type}`;
 }
 
 function isoOf(value: Date | string): string {
@@ -54,339 +100,563 @@ function isoOf(value: Date | string): string {
 	return Number.isNaN(d.getTime()) ? '' : d.toISOString();
 }
 
-function buildScope(userId: string | null): {
-	workoutKey: string;
-	baselineScopeKey: string;
-	startedAt: Date;
-	timeZone: string;
-	localDayKey: string;
-} | null {
+function normalizeUnit(unit: WeightUnit | null | undefined): WeightUnit {
+	return !unit || isLevelUnit(unit) ? 'KG' : unit;
+}
+
+function isBrowserOnline(): boolean {
+	return navigator.onLine !== false;
+}
+
+function computeOutboxInfo(): ComputedOutboxInfo {
+	const entries = workoutOutbox.entries;
+	if (entries.length === 0) {
+		return { fingerprint: 'empty', stateByExerciseName: new Map(), blockedNamesSet: new Set() };
+	}
+	const stateByExerciseName = new Map<string, 'waiting' | 'needsAction'>();
+	const parts: string[] = [];
+	const sorted = [...entries].sort((a, b) => a.clientId.localeCompare(b.clientId));
+	for (const entry of sorted) {
+		const isNeedsAction = entry.state === 'refused' || entry.state === 'signIn';
+		const exerciseNames = (entry.request.workoutExercises ?? []).map((ex) => ex.name).filter(Boolean);
+		for (const name of exerciseNames) {
+			const prev = stateByExerciseName.get(name);
+			if (isNeedsAction || !prev) {
+				stateByExerciseName.set(name, isNeedsAction ? 'needsAction' : 'waiting');
+			}
+		}
+		parts.push(
+			JSON.stringify([
+				entry.clientId,
+				entry.state,
+				entry.request.workoutData?.startedAt ? isoOf(entry.request.workoutData.startedAt) : null,
+				entry.attempts,
+				entry.fixTimes ?? false,
+				[...new Set(exerciseNames)].sort()
+			])
+		);
+	}
+	return {
+		fingerprint: parts.join('|'),
+		stateByExerciseName,
+		blockedNamesSet: new Set(stateByExerciseName.keys())
+	};
+}
+
+function buildScope(userId: string | null, pageHomeWeightUnit: WeightUnit | null | undefined) {
 	if (!userId || workoutRunes.editingWorkoutId !== null || workoutRunes.workoutData === null) return null;
+	const clientId = workoutRunes.workoutData.clientId;
+	if (!clientId) return null;
 	const startedAt = new Date(workoutRunes.workoutData.startedAt);
 	if (Number.isNaN(startedAt.getTime())) return null;
 	const startedAtIso = isoOf(startedAt);
 	const timeZone = browserTimeZone() ?? 'UTC';
 	const localDayKey = dayKeyInTimeZone(timeZone)(startedAt);
-	const workoutIdentity = workoutRunes.liveSessionId ?? startedAtIso;
-	const workoutKey = `${userId}|${workoutIdentity}`;
-	const baselineScopeKey = `${workoutKey}|${startedAtIso}|${timeZone}|${localDayKey}`;
-	return { workoutKey, baselineScopeKey, startedAt, timeZone, localDayKey };
+	const todayDayKey = dayKeyInTimeZone(timeZone)(new Date());
+	const unitHint = normalizeUnit(pageHomeWeightUnit ?? workoutRunes.workoutData.homeWeightUnit);
+	const scopeKey = `${userId}|${clientId}|${startedAtIso}|${timeZone}|${localDayKey}|${todayDayKey}|${unitHint}`;
+	return { userId, clientId, startedAt, startedAtIso, timeZone, localDayKey, todayDayKey, unitHint, scopeKey };
+}
+
+function buildAnnouncementText(parts: readonly AnnouncementPart[]): string {
+	if (parts.length === 0) return '';
+	const grouped = new Map<string, string[]>();
+	for (const part of parts) {
+		const list = grouped.get(part.exerciseName) ?? [];
+		list.push(part.valueText);
+		grouped.set(part.exerciseName, list);
+	}
+	const clauses = [...grouped.entries()].map(([name, texts]) => `${name}: ${texts.join(', ')}`);
+	return `New record on ${clauses.join('; ')}`;
+}
+
+function formatAlertLabel(types: readonly PersonalRecordType[]): string {
+	const lead = types[0];
+	const extra = types.length - 1;
+	return extra > 0 ? `New PR · ${RECORD_SHORT_LABELS[lead]} +${extra}` : `New PR · ${RECORD_SHORT_LABELS[lead]}`;
 }
 
 function createLiveRecords() {
 	let activeUserId = $state<string | null>(null);
-	let requestSeq = 0;
-	let inFlightScopeKey: string | null = null;
-	let inFlightNames = new Set<string>();
-	let needsRetry = false;
-	let lastSentCount = workoutOutbox.sentCount;
+	let activePageHomeWeightUnit = $state<WeightUnit | null>(null);
+	let status = $state<LiveRecordStatus>('idle');
+	let snapshot = $state<ServerRecordSnapshot | null>(null);
 
-	// Transient alert pills keyed by exercise name; auto-dismissed after ALERT_DURATION_MS
-	const activeAlerts = new SvelteMap<string, ActiveRecordAlert>();
-	const alertTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	let requestSeq = 0;
+	let inFlightKey: string | null = null;
+	let lastHandledScopeKey: string | null = null;
+	let lastHandledOutboxFingerprint: string | null = null;
+	let lastWorkoutIdentity: string | null = null;
+	let lastUnavailableReqKey: string | null = null;
+	let retryTimer: ReturnType<typeof setTimeout> | null = null;
+	const autoRetryUsedForKey = new Set<string>();
+
+	// Transient alert pills keyed by draft exercise index; auto-dismissed after ALERT_DURATION_MS
+	const activeAlerts = new SvelteMap<number, ActiveRecordAlert>();
+	const alertTimers = new Map<number, ReturnType<typeof setTimeout>>();
 	let politeAnnouncement = $state('');
+	let activeAnnouncementParts: AnnouncementPart[] = [];
+
+	function cancelRetryTimer() {
+		if (retryTimer !== null) {
+			clearTimeout(retryTimer);
+			retryTimer = null;
+		}
+	}
 
 	function clearAlerts() {
 		for (const timer of alertTimers.values()) clearTimeout(timer);
 		alertTimers.clear();
 		activeAlerts.clear();
+		activeAnnouncementParts = [];
 		politeAnnouncement = '';
 	}
 
-	const currentScope = $derived(buildScope(activeUserId));
+	function invalidateInMemory(keepAlerts = false) {
+		requestSeq++;
+		inFlightKey = null;
+		lastUnavailableReqKey = null;
+		cancelRetryTimer();
+		snapshot = null;
+		if (!keepAlerts) clearAlerts();
+	}
 
-	const validState = $derived.by((): PersistedLiveRecordState | null => {
+	const currentScope = $derived(buildScope(activeUserId, activePageHomeWeightUnit));
+	const outboxInfo = $derived.by(() => computeOutboxInfo());
+
+	const activeSnapshot = $derived.by((): ServerRecordSnapshot | null => {
 		const scope = currentScope;
-		const saved = workoutRunes.liveRecordState;
-		if (!scope || !saved) return null;
-		if (saved.baselineScopeKey !== scope.baselineScopeKey) return null;
-		return saved;
+		const snap = snapshot;
+		if (!scope || !snap) return null;
+		if (snap.scopeKey !== scope.scopeKey) return null;
+		if (snap.outboxFingerprint !== outboxInfo.fingerprint) return null;
+		return snap;
 	});
 
-	const baselinesByName = $derived.by((): Map<string, ExerciseLiveBaseline> => {
-		const map = new Map<string, ExerciseLiveBaseline>();
-		if (!validState) return map;
-		for (const [name, baseline] of validState.baselines) {
-			map.set(name, baseline);
+	const draftBlockedNames = $derived.by((): string[] => {
+		const exercises = workoutRunes.workoutExercises;
+		if (!exercises || outboxInfo.blockedNamesSet.size === 0) return [];
+		return [...new Set(exercises.map((ex) => ex.name).filter((name) => outboxInfo.blockedNamesSet.has(name)))];
+	});
+
+	const outboxBlockerState = $derived.by((): OutboxBlockerState => {
+		let state: OutboxBlockerState = 'none';
+		for (const name of draftBlockedNames) {
+			const entryState = outboxInfo.stateByExerciseName.get(name);
+			if (entryState === 'needsAction') return 'needsAction';
+			if (entryState === 'waiting') state = 'waiting';
 		}
-		return map;
+		return state;
 	});
 
 	const homeWeightUnit = $derived<WeightUnit>(
-		validState?.homeWeightUnit ?? workoutRunes.workoutData?.homeWeightUnit ?? 'KG'
+		activeSnapshot?.homeWeightUnit ?? activePageHomeWeightUnit ?? workoutRunes.workoutData?.homeWeightUnit ?? 'KG'
 	);
 
-	const evaluationsByExercise = $derived.by((): Map<string, LiveExerciseRecordResult> => {
-		const map = new Map<string, LiveExerciseRecordResult>();
-		if (!validState || !workoutRunes.workoutData || !workoutRunes.workoutExercises) return map;
-		const userBodyweightKg = workoutRunes.workoutData.userBodyweight ?? 0;
-		const assistanceIds = new Set(validState.assistanceWeightSetIds);
+	const evaluation = $derived.by((): EvaluatedDraftRecordViews => {
+		const scope = currentScope;
+		const snap = activeSnapshot;
+		const exercises = workoutRunes.workoutExercises;
+		if (!scope || !snap || !exercises || !workoutRunes.workoutData) return EMPTY_EVAL;
 
-		for (const ex of workoutRunes.workoutExercises) {
-			const baseline = baselinesByName.get(ex.name);
-			if (!baseline) continue;
-			const canonical = toLiveRecordExercise(ex, baseline, workoutRunes.measureOf(ex.name));
-			if (!canonical) continue;
-			const result = evaluateLiveExerciseRecords({
-				exercise: canonical,
-				userBodyweightKg,
-				baseline,
-				homeWeightUnit: validState.homeWeightUnit,
-				assistanceWeightSetIds: assistanceIds
-			});
-			if (result.allItems.length > 0) {
-				map.set(ex.name, result);
-			}
-		}
-		return map;
+		return evaluateDraftRecordViews({
+			clientId: scope.clientId,
+			startedAt: scope.startedAt,
+			userBodyweightKg: workoutRunes.workoutData.userBodyweight ?? 0,
+			exercises,
+			measureOf: workoutRunes.measureOf,
+			resolvedByName: snap.resolvedByName,
+			homeWeightUnit: snap.homeWeightUnit,
+			assistanceWeightSetIds: snap.assistanceWeightSetIds,
+			profileInitialBests: snap.profileInitialBests,
+			dashboardInitialBests: snap.dashboardInitialBests,
+			recentWorkouts: snap.recentWorkouts,
+			timeZone: scope.timeZone,
+			serverNow: snap.serverNow,
+			clientWorkoutSaved: snap.clientWorkoutSaved,
+			dashboardWindow: snap.dashboardWindow,
+			dashboardDays: snap.dashboardDays,
+			dashboardUtcOffsetMinutes: snap.dashboardUtcOffsetMinutes,
+			dashboardCutoffCovered: snap.dashboardCutoffCovered,
+			blockedExerciseNames: outboxInfo.blockedNamesSet
+		});
 	});
 
-	const summaryEntries = $derived.by((): LiveWorkoutRecordSummaryEntry[] => {
-		if (!workoutRunes.workoutExercises) return [];
-		const entries: LiveWorkoutRecordSummaryEntry[] = [];
-		for (const ex of workoutRunes.workoutExercises) {
-			const evalResult = evaluationsByExercise.get(ex.name);
-			if (!evalResult || evalResult.allItems.length === 0) continue;
-			const baseline = baselinesByName.get(ex.name);
-			entries.push({
-				exerciseName: ex.name,
-				distanceUnit: baseline?.distanceUnit ?? 'KM',
-				items: evalResult.allItems
-			});
-		}
-		return entries;
-	});
+	const summaryEntries = $derived<FinishRecordSummaryEntry[]>(evaluation.summaryEntries);
+	const totalMedalCount = $derived<number>(evaluation.totalMedalCount);
 
-	const totalMedalCount = $derived(summaryEntries.reduce((sum, entry) => sum + entry.items.length, 0));
-
-	async function fetchBaselines(
-		scope: NonNullable<ReturnType<typeof buildScope>>,
-		names: string[],
-		replaceAll: boolean
-	) {
-		if (!browser || names.length === 0) return;
-		if (navigator.onLine === false) {
-			needsRetry = true;
-			return;
-		}
-		if (!replaceAll && inFlightScopeKey === scope.baselineScopeKey && names.every((n) => inFlightNames.has(n))) {
-			return;
-		}
-
-		const seq = ++requestSeq;
-		inFlightScopeKey = scope.baselineScopeKey;
-		inFlightNames = new Set(names);
-		needsRetry = false;
-
-		let response: Awaited<ReturnType<ReturnType<typeof trpcSolo>['workouts']['recordBests']['query']>>;
-		try {
-			response = await trpcSolo().workouts.recordBests.query({
-				exerciseNames: names,
-				workoutStartedAt: scope.startedAt.toISOString(),
-				timeZone: scope.timeZone
-			});
-		} catch {
-			if (seq === requestSeq) {
-				inFlightScopeKey = null;
-				inFlightNames.clear();
-				needsRetry = true;
-			}
-			return;
-		}
-
-		// Ignore late responses after discard, replacement, retiming, day change, account switch, or newer refresh
-		if (seq !== requestSeq) return;
-		inFlightScopeKey = null;
-		inFlightNames.clear();
-
-		const latestScope = buildScope(activeUserId);
-		if (!latestScope || latestScope.baselineScopeKey !== scope.baselineScopeKey) return;
-
-		const existing = workoutRunes.liveRecordState;
-		const sameWorkout = existing?.workoutKey === scope.workoutKey;
-		const sameBaselineScope = existing?.baselineScopeKey === scope.baselineScopeKey;
-		const mergedBaselines = new Map<string, ExerciseLiveBaseline>();
-		if (!replaceAll && sameBaselineScope && existing) {
-			for (const [k, v] of existing.baselines) mergedBaselines.set(k, v);
-		}
-		for (const [k, v] of response.baselines) mergedBaselines.set(k, v);
-
-		workoutRunes.liveRecordState = {
-			workoutKey: scope.workoutKey,
-			baselineScopeKey: scope.baselineScopeKey,
-			homeWeightUnit: response.homeWeightUnit,
-			assistanceWeightSetIds: response.assistanceWeightSetIds,
-			baselines: [...mergedBaselines.entries()],
-			announced: sameWorkout && existing ? existing.announced : []
-		};
+	function exerciseKeyForDraft(draftExerciseIndex: number, snap: ServerRecordSnapshot): string {
+		const ex = workoutRunes.workoutExercises?.[draftExerciseIndex];
+		if (!ex) return '';
+		const resolved = snap.resolvedByName.get(ex.name);
+		if (resolved && resolved.exerciseId !== null) return `id:${resolved.exerciseId}`;
+		return `id:__unsaved__:${ex.name}`;
 	}
 
-	function scheduleAlert(exerciseName: string, items: PersonalRecordItem[], distanceUnit: DistanceUnit) {
-		const leadType = items[0].type;
-		const extraCount = items.length - 1;
-		const label =
-			extraCount > 0
-				? `New PR · ${RECORD_SHORT_LABELS[leadType]} +${extraCount}`
-				: `New PR · ${RECORD_SHORT_LABELS[leadType]}`;
-
-		const prevTimer = alertTimers.get(exerciseName);
+	function scheduleAlertPill(exerciseIndex: number, exerciseName: string, items: PersonalRecordItem[]) {
+		const types = items.map((item) => item.type);
+		const prevTimer = alertTimers.get(exerciseIndex);
 		if (prevTimer) clearTimeout(prevTimer);
 
-		activeAlerts.set(exerciseName, {
-			leadType,
-			extraCount,
-			label,
-			types: items.map((item) => item.type),
+		activeAlerts.set(exerciseIndex, {
+			exerciseIndex,
+			exerciseName,
+			leadType: types[0],
+			extraCount: types.length - 1,
+			label: formatAlertLabel(types),
+			types,
 			shownAt: Date.now()
 		});
 
 		const timer = setTimeout(() => {
-			activeAlerts.delete(exerciseName);
-			alertTimers.delete(exerciseName);
+			activeAlerts.delete(exerciseIndex);
+			alertTimers.delete(exerciseIndex);
 		}, ALERT_DURATION_MS);
-		alertTimers.set(exerciseName, timer);
+		alertTimers.set(exerciseIndex, timer);
+	}
 
-		const formattedList = items
-			.map((item) => formatPersonalRecordItem(item, homeWeightUnit, distanceUnit, true).valueText)
-			.join(', ');
-		politeAnnouncement = `New record on ${exerciseName}: ${formattedList}`;
+	function reconcileAlertsAndLiveRegion(liveMap: Map<number, LiveExerciseMedalBucket>) {
+		// Retire or narrow any active pill whose types are no longer confirmed
+		for (const [exerciseIndex, alert] of [...activeAlerts.entries()]) {
+			const bucket = liveMap.get(exerciseIndex);
+			if (!bucket) {
+				const timer = alertTimers.get(exerciseIndex);
+				if (timer) clearTimeout(timer);
+				alertTimers.delete(exerciseIndex);
+				activeAlerts.delete(exerciseIndex);
+				continue;
+			}
+			const confirmedTypes = new Set(bucket.allItems.map((item) => item.type));
+			const remaining = alert.types.filter((t) => confirmedTypes.has(t));
+			if (remaining.length === 0) {
+				const timer = alertTimers.get(exerciseIndex);
+				if (timer) clearTimeout(timer);
+				alertTimers.delete(exerciseIndex);
+				activeAlerts.delete(exerciseIndex);
+			} else if (remaining.length !== alert.types.length) {
+				activeAlerts.set(exerciseIndex, {
+					...alert,
+					leadType: remaining[0],
+					extraCount: remaining.length - 1,
+					label: formatAlertLabel(remaining),
+					types: remaining
+				});
+			}
+		}
+
+		// Filter or clear politeAnnouncement when any previously announced type is no longer confirmed
+		if (activeAnnouncementParts.length > 0) {
+			const filtered = activeAnnouncementParts.filter((part) => {
+				const bucket = liveMap.get(part.exerciseIndex);
+				return bucket !== undefined && bucket.allItems.some((item) => item.type === part.type);
+			});
+			if (filtered.length !== activeAnnouncementParts.length) {
+				activeAnnouncementParts = filtered;
+				politeAnnouncement = buildAnnouncementText(filtered);
+			}
+		}
+	}
+
+	async function fetchSnapshot(
+		scope: NonNullable<ReturnType<typeof buildScope>>,
+		names: string[],
+		outboxFp: string,
+		isAutoRetry = false
+	) {
+		if (!browser || names.length === 0) {
+			status = names.length === 0 ? 'idle' : status;
+			return;
+		}
+		const sortedNames = [...new Set(names.map((n) => n.trim()).filter(Boolean))].sort();
+		const reqKey = `${scope.scopeKey}|${outboxFp}|${sortedNames.join('\u0001')}`;
+
+		if (!isBrowserOnline()) {
+			cancelRetryTimer();
+			inFlightKey = null;
+			snapshot = null;
+			lastUnavailableReqKey = reqKey;
+			status = 'unavailable';
+			return;
+		}
+
+		if (!isAutoRetry && inFlightKey === reqKey) return;
+
+		cancelRetryTimer();
+		const seq = ++requestSeq;
+		inFlightKey = reqKey;
+		lastUnavailableReqKey = null;
+		status = 'loading';
+
+		const now = new Date();
+		const dashboardWindow = personalRecordsWindow(now);
+		const dashboardDays = personalRecordsDays(now);
+		const dashboardUtcOffsetMinutes = now.getTimezoneOffset();
+
+		let response: Awaited<ReturnType<ReturnType<typeof trpcSolo>['workouts']['recordBests']['query']>>;
+		try {
+			response = await trpcSolo().workouts.recordBests.query({
+				exerciseNames: sortedNames,
+				workoutStartedAt: scope.startedAt.toISOString(),
+				timeZone: scope.timeZone,
+				clientId: scope.clientId,
+				dashboardFrom: dashboardWindow.from.toISOString(),
+				dashboardTo: dashboardWindow.to.toISOString(),
+				utcOffsetMinutes: dashboardUtcOffsetMinutes,
+				days: dashboardDays.map((day) => ({ key: day.key, start: day.start.toISOString() }))
+			});
+		} catch {
+			if (seq !== requestSeq) return;
+			inFlightKey = null;
+			snapshot = null;
+			if (isBrowserOnline() && !autoRetryUsedForKey.has(reqKey)) {
+				autoRetryUsedForKey.add(reqKey);
+				status = 'loading';
+				retryTimer = setTimeout(() => {
+					retryTimer = null;
+					const latestScope = buildScope(activeUserId, activePageHomeWeightUnit);
+					const latestOutbox = computeOutboxInfo();
+					const latestExercises = workoutRunes.workoutExercises;
+					if (!latestScope || !latestExercises) return;
+					if (latestScope.scopeKey !== scope.scopeKey || latestOutbox.fingerprint !== outboxFp) return;
+					void fetchSnapshot(latestScope, sortedNames, latestOutbox.fingerprint, true);
+				}, AUTO_RETRY_DELAY_MS);
+				return;
+			}
+			lastUnavailableReqKey = reqKey;
+			status = 'unavailable';
+			return;
+		}
+
+		// Ignore late responses after scope change, outbox change, discard, or newer refresh
+		if (seq !== requestSeq) return;
+		inFlightKey = null;
+
+		const latestScope = buildScope(activeUserId, activePageHomeWeightUnit);
+		const latestOutbox = computeOutboxInfo();
+		if (!latestScope || latestScope.scopeKey !== scope.scopeKey || latestOutbox.fingerprint !== outboxFp) return;
+
+		snapshot = {
+			scopeKey: scope.scopeKey,
+			outboxFingerprint: outboxFp,
+			loadedNames: new Set(sortedNames),
+			homeWeightUnit: response.homeWeightUnit,
+			assistanceWeightSetIds: new Set(response.assistanceWeightSetIds),
+			serverNow: new Date(response.serverNow),
+			clientWorkoutSaved: response.clientWorkoutSaved,
+			dashboardCutoffCovered: response.dashboardCutoffCovered,
+			resolvedByName: new Map(response.resolvedExercises),
+			profileInitialBests: new Map(response.profileInitialBests),
+			dashboardInitialBests: new Map(response.dashboardInitialBests),
+			recentWorkouts: response.recentWorkouts,
+			dashboardWindow,
+			dashboardDays,
+			dashboardUtcOffsetMinutes
+		};
+		status = 'confirmed';
+	}
+
+	function forceRevalidate(clearAutoRetry = true) {
+		if (!browser) return;
+		const scope = buildScope(activeUserId, activePageHomeWeightUnit);
+		const exercises = workoutRunes.workoutExercises;
+		if (!scope || !exercises) return;
+		const uniqueNames = [...new Set(exercises.map((ex) => ex.name).filter(Boolean))];
+		if (uniqueNames.length === 0) return;
+		const outbox = computeOutboxInfo();
+		if (clearAutoRetry) autoRetryUsedForKey.clear();
+		invalidateInMemory(false);
+		void fetchSnapshot(scope, uniqueNames, outbox.fingerprint);
 	}
 
 	/**
-	 * Call from an `$effect` in the workout manage layout so scope changes, newly added exercises,
-	 * outbox flushes (`sentCount`), and once-per-exercise/type announcements stay in sync.
+	 * Call from an `$effect` in the workout manage layout so scope changes, outbox updates, newly added
+	 * exercises, pill retirement, and combined simultaneous announcements stay in sync.
 	 */
-	function sync(userId: string | null) {
+	function sync(userId: string | null, pageHomeWeightUnit?: WeightUnit | null) {
 		if (!browser) return;
+		const normalizedPageUnit = pageHomeWeightUnit ? normalizeUnit(pageHomeWeightUnit) : null;
 		activeUserId = userId;
+		activePageHomeWeightUnit = normalizedPageUnit;
 
-		const scope = buildScope(userId);
+		// Ensure live workouts always have a real clientId before querying
+		if (
+			userId &&
+			workoutRunes.editingWorkoutId === null &&
+			workoutRunes.workoutData &&
+			!workoutRunes.workoutData.clientId
+		) {
+			untrack(() => {
+				workoutRunes.ensureClientId();
+			});
+		}
+
+		const scope = buildScope(userId, normalizedPageUnit);
 		const exercises = workoutRunes.workoutExercises;
-		const sentCount = workoutOutbox.sentCount;
+		const outbox = computeOutboxInfo();
+		const evalResult = evaluation;
 
 		if (!scope || !exercises) {
 			untrack(() => {
-				if (inFlightScopeKey !== null) {
-					requestSeq++;
-					inFlightScopeKey = null;
-					inFlightNames.clear();
-				}
-				needsRetry = false;
-				clearAlerts();
+				invalidateInMemory(false);
+				lastHandledScopeKey = null;
+				lastHandledOutboxFingerprint = null;
+				lastWorkoutIdentity = null;
+				status = 'idle';
 			});
 			return;
 		}
 
-		// Collect exercise names while reactive
 		const uniqueNames = [...new Set(exercises.map((ex) => ex.name).filter(Boolean))];
-		// Track evaluation results so newly earned records trigger once-only alerts immediately
-		const evalSnapshot = evaluationsByExercise;
 
 		untrack(() => {
-			const existing = workoutRunes.liveRecordState;
+			const workoutIdentity = `${scope.userId}|${scope.clientId}`;
+			const workoutChanged = lastWorkoutIdentity !== null && lastWorkoutIdentity !== workoutIdentity;
+			const scopeChanged = lastHandledScopeKey !== null && lastHandledScopeKey !== scope.scopeKey;
+			const outboxChanged =
+				lastHandledOutboxFingerprint !== null && lastHandledOutboxFingerprint !== outbox.fingerprint;
 
-			// Account or workout changed -> drop stale baselines & announcements immediately
-			if (existing && existing.workoutKey !== scope.workoutKey) {
-				requestSeq++;
-				inFlightScopeKey = null;
-				inFlightNames.clear();
-				clearAlerts();
-				workoutRunes.liveRecordState = null;
-			} else if (existing && existing.baselineScopeKey !== scope.baselineScopeKey) {
-				// Retimed or crossed day/timezone -> drop stale baselines immediately, keep same-workout announced keys
-				requestSeq++;
-				inFlightScopeKey = null;
-				inFlightNames.clear();
-				clearAlerts();
-				workoutRunes.liveRecordState = {
-					workoutKey: scope.workoutKey,
-					baselineScopeKey: scope.baselineScopeKey,
-					homeWeightUnit: existing.homeWeightUnit,
-					assistanceWeightSetIds: existing.assistanceWeightSetIds,
-					baselines: [],
-					announced: existing.announced
-				};
+			lastWorkoutIdentity = workoutIdentity;
+			lastHandledScopeKey = scope.scopeKey;
+			lastHandledOutboxFingerprint = outbox.fingerprint;
+
+			if (workoutChanged) {
+				autoRetryUsedForKey.clear();
+				invalidateInMemory(false);
+				if (workoutRunes.liveRecordAnnounced && workoutRunes.liveRecordAnnounced.clientId !== scope.clientId) {
+					workoutRunes.liveRecordAnnounced = null;
+				}
+			} else if (scopeChanged || outboxChanged) {
+				autoRetryUsedForKey.clear();
+				invalidateInMemory(false);
 			}
 
-			// An earlier queued workout from today just flushed to the server: refresh all baselines
-			if (sentCount !== lastSentCount) {
-				lastSentCount = sentCount;
-				requestSeq++;
-				inFlightScopeKey = null;
-				inFlightNames.clear();
-				const cur = workoutRunes.liveRecordState;
-				if (cur && cur.baselineScopeKey === scope.baselineScopeKey) {
-					workoutRunes.liveRecordState = { ...cur, baselines: [] };
-				}
-				if (uniqueNames.length > 0) void fetchBaselines(scope, uniqueNames, true);
+			if (uniqueNames.length === 0) {
+				status = 'idle';
 				return;
 			}
 
-			const current = workoutRunes.liveRecordState;
-			const knownNames = new Set(
-				current?.baselineScopeKey === scope.baselineScopeKey ? current.baselines.map(([n]) => n) : []
-			);
-			const missing = uniqueNames.filter((n) => !knownNames.has(n));
-			if (missing.length > 0) {
-				void fetchBaselines(scope, missing, false);
+			const curSnap = snapshot;
+			const validSnap =
+				curSnap !== null && curSnap.scopeKey === scope.scopeKey && curSnap.outboxFingerprint === outbox.fingerprint;
+			const hasMissingNames = !validSnap || uniqueNames.some((n) => !curSnap.loadedNames.has(n));
+			const sortedNames = [...uniqueNames].sort();
+			const reqKey = `${scope.scopeKey}|${outbox.fingerprint}|${sortedNames.join('\u0001')}`;
+
+			if (hasMissingNames) {
+				if (
+					status === 'unavailable' &&
+					lastUnavailableReqKey === reqKey &&
+					!scopeChanged &&
+					!outboxChanged &&
+					!workoutChanged
+				) {
+					return;
+				}
+				void fetchSnapshot(scope, sortedNames, outbox.fingerprint);
+				return;
 			}
 
-			// Trigger once-per-exercise/type alerts only for exercises with valid baselines
-			if (current && current.baselineScopeKey === scope.baselineScopeKey && evalSnapshot.size > 0) {
-				const announcedSet = new Set(current.announced);
-				const newlyAnnouncedKeys: string[] = [];
+			// Reconcile existing pills & polite live region against currently confirmed records
+			reconcileAlertsAndLiveRegion(evalResult.liveByExerciseIndex);
 
-				for (const [exerciseName, result] of evalSnapshot) {
-					const freshItems = result.allItems.filter((item) => !announcedSet.has(announcedKey(exerciseName, item.type)));
+			// Collect ALL newly qualifying exercise alerts in this single sync pass so simultaneous
+			// records combine into one polite announcement without overwriting each other.
+			if (!evalResult.alreadySaved && evalResult.liveByExerciseIndex.size > 0) {
+				const existingAnnounced = workoutRunes.liveRecordAnnounced;
+				const announcedForThisWorkout =
+					existingAnnounced &&
+					existingAnnounced.userId === scope.userId &&
+					existingAnnounced.clientId === scope.clientId
+						? existingAnnounced.keys
+						: [];
+				const announcedSet = new Set(announcedForThisWorkout);
+				const newlyTriggered: {
+					exerciseIndex: number;
+					exerciseName: string;
+					freshItems: PersonalRecordItem[];
+					distanceUnit: DistanceUnit;
+				}[] = [];
+				let addedAnyKey = false;
+
+				for (const [draftIdx, bucket] of [...evalResult.liveByExerciseIndex.entries()].sort((a, b) => a[0] - b[0])) {
+					const ex = exercises[draftIdx];
+					if (!ex) continue;
+					const exKey = exerciseKeyForDraft(draftIdx, curSnap);
+					const freshItems = bucket.allItems.filter((item) => !announcedSet.has(announcedKey(exKey, item.type)));
 					if (freshItems.length === 0) continue;
 					for (const item of freshItems) {
-						const k = announcedKey(exerciseName, item.type);
-						announcedSet.add(k);
-						newlyAnnouncedKeys.push(k);
+						announcedSet.add(announcedKey(exKey, item.type));
+						addedAnyKey = true;
 					}
-					const baseline = current.baselines.find(([n]) => n === exerciseName)?.[1];
-					scheduleAlert(exerciseName, freshItems, baseline?.distanceUnit ?? 'KM');
+					newlyTriggered.push({
+						exerciseIndex: draftIdx,
+						exerciseName: ex.name,
+						freshItems,
+						distanceUnit: bucket.distanceUnit
+					});
 				}
 
-				if (newlyAnnouncedKeys.length > 0) {
-					workoutRunes.liveRecordState = {
-						...current,
-						announced: [...announcedSet]
+				if (newlyTriggered.length > 0) {
+					const newParts: AnnouncementPart[] = [];
+					for (const trig of newlyTriggered) {
+						scheduleAlertPill(trig.exerciseIndex, trig.exerciseName, trig.freshItems);
+						for (const item of trig.freshItems) {
+							newParts.push({
+								exerciseIndex: trig.exerciseIndex,
+								exerciseName: trig.exerciseName,
+								type: item.type,
+								valueText: formatPersonalRecordItem(item, curSnap.homeWeightUnit, trig.distanceUnit, true).valueText
+							});
+						}
+					}
+					activeAnnouncementParts = newParts;
+					politeAnnouncement = buildAnnouncementText(newParts);
+				}
+
+				if (addedAnyKey) {
+					workoutRunes.liveRecordAnnounced = {
+						userId: scope.userId,
+						clientId: scope.clientId,
+						keys: [...announcedSet]
 					};
-				}
-			}
-
-			// Hide any active pill if all records on that exercise were unticked/removed
-			for (const exerciseName of [...activeAlerts.keys()]) {
-				if (!evalSnapshot.has(exerciseName)) {
-					const timer = alertTimers.get(exerciseName);
-					if (timer) clearTimeout(timer);
-					alertTimers.delete(exerciseName);
-					activeAlerts.delete(exerciseName);
 				}
 			}
 		});
 	}
 
-	/** Retries fetching missing baselines when the browser reconnects */
 	function handleOnline() {
+		forceRevalidate(true);
+	}
+
+	function handleFocus() {
+		forceRevalidate(true);
+	}
+
+	function handleVisibilityChange() {
+		if (!browser || document.visibilityState !== 'visible') return;
+		forceRevalidate(true);
+	}
+
+	function handleStorage(event: StorageEvent) {
 		if (!browser) return;
-		const scope = buildScope(activeUserId);
-		const exercises = workoutRunes.workoutExercises;
-		if (!scope || !exercises) return;
-		const current = workoutRunes.liveRecordState;
-		const knownNames = new Set(
-			current?.baselineScopeKey === scope.baselineScopeKey ? current.baselines.map(([n]) => n) : []
-		);
-		const missing = [...new Set(exercises.map((ex) => ex.name).filter((n) => n && !knownNames.has(n)))];
-		if (needsRetry || missing.length > 0) {
-			void fetchBaselines(scope, missing.length > 0 ? missing : [...knownNames], false);
+		if (event.key === OUTBOX_KEY || event.key === null) {
+			workoutOutbox.load();
+			forceRevalidate(true);
 		}
 	}
 
 	return {
 		sync,
+		retry: () => forceRevalidate(true),
+		revalidate: () => forceRevalidate(true),
+		revalidateForFinish: () => forceRevalidate(true),
 		handleOnline,
+		handleFocus,
+		handleVisibilityChange,
+		handleStorage,
+		get status() {
+			return status;
+		},
 		get homeWeightUnit() {
 			return homeWeightUnit;
 		},
@@ -399,21 +669,30 @@ function createLiveRecords() {
 		get totalMedalCount() {
 			return totalMedalCount;
 		},
-		resultFor(exerciseName: string): LiveExerciseRecordResult {
-			return evaluationsByExercise.get(exerciseName) ?? EMPTY_RESULT;
+		get alreadySaved() {
+			return evaluation.alreadySaved;
 		},
-		distanceUnitFor(exerciseName: string): DistanceUnit {
-			return baselinesByName.get(exerciseName)?.distanceUnit ?? 'KM';
+		get outboxBlockerState() {
+			return outboxBlockerState;
 		},
-		setMedalsFor(exerciseName: string, setIndex: number): PersonalRecordItem[] {
-			return evaluationsByExercise.get(exerciseName)?.setMedalsByIndex.get(setIndex) ?? [];
+		get blockedExerciseNames() {
+			return draftBlockedNames;
 		},
-		sessionMedalsFor(exerciseName: string): PersonalRecordItem[] {
-			return evaluationsByExercise.get(exerciseName)?.sessionMedals ?? [];
+		get dashboardCutoffCovered() {
+			return activeSnapshot?.dashboardCutoffCovered ?? true;
 		},
-		alertFor(exerciseName: string): ActiveRecordAlert | null {
-			const alert = activeAlerts.get(exerciseName);
-			if (!alert || !evaluationsByExercise.has(exerciseName)) return null;
+		distanceUnitFor(exerciseIdx: number): DistanceUnit {
+			return evaluation.distanceUnitByExerciseIndex.get(exerciseIdx) ?? 'KM';
+		},
+		setMedalsFor(exerciseIdx: number, setIndex: number): PersonalRecordItem[] {
+			return evaluation.liveByExerciseIndex.get(exerciseIdx)?.setMedalsByIndex.get(setIndex) ?? [];
+		},
+		sessionMedalsFor(exerciseIdx: number): PersonalRecordItem[] {
+			return evaluation.liveByExerciseIndex.get(exerciseIdx)?.sessionMedals ?? [];
+		},
+		alertFor(exerciseIdx: number): ActiveRecordAlert | null {
+			const alert = activeAlerts.get(exerciseIdx);
+			if (!alert || !evaluation.liveByExerciseIndex.has(exerciseIdx)) return null;
 			return alert;
 		}
 	};

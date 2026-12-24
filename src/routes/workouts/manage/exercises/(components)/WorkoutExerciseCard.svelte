@@ -143,11 +143,9 @@
 
 	// A past workout: fix what was logged (the exercise itself, or sets); no planning for it
 	let editingPast = $derived(workoutRunes.editingWorkoutId !== null);
-	let prAlert = $derived(!readOnly && !editingPast && !reordering ? liveRecords.alertFor(exercise.name) : null);
-	let sessionMedals = $derived(
-		!readOnly && !editingPast && !reordering ? liveRecords.sessionMedalsFor(exercise.name) : []
-	);
-	let distanceUnit = $derived(liveRecords.distanceUnitFor(exercise.name));
+	let prAlert = $derived(!readOnly && !editingPast && !reordering ? liveRecords.alertFor(idx) : null);
+	let sessionMedals = $derived(!readOnly && !editingPast && !reordering ? liveRecords.sessionMedalsFor(idx) : []);
+	let distanceUnit = $derived(liveRecords.distanceUnitFor(idx));
 	let sessionMedalAria = $derived(
 		sessionMedals.length > 0
 			? `New record: ${sessionMedals.map((item) => formatPersonalRecordItem(item, liveRecords.homeWeightUnit, distanceUnit, true).valueText).join(', ')}`
@@ -368,7 +366,7 @@
 		{#if comparing && !isCardio}
 			<CompareComponent {exercise} />
 		{:else}
-			<SetsComponent bind:this={setsComponent} repsOnly={isRepsOnly} bind:exercise />
+			<SetsComponent bind:this={setsComponent} exerciseIdx={idx} repsOnly={isRepsOnly} bind:exercise />
 		{/if}
 	{/if}
 </div>

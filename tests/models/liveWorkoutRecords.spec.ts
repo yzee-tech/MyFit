@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { PrismaClient, type MuscleGroup } from '@prisma/client';
+import { PrismaClient, type DistanceUnit, type MuscleGroup } from '@prisma/client';
 import { createId } from '@paralleldrive/cuid2';
 import { createExercises, pickRoutine, quickAdd } from './commonFunctions';
 
@@ -16,7 +16,14 @@ async function seedPriorWorkout(
 		name: string;
 		targetMuscleGroup?: MuscleGroup;
 		setType?: 'Straight' | 'Drop';
-		sets: Array<{ reps: number; load: number; RIR?: number; skipped?: boolean }>;
+		sets: Array<{
+			reps?: number;
+			load?: number;
+			RIR?: number;
+			skipped?: boolean;
+			timeSeconds?: number | null;
+			distanceMeters?: number | null;
+		}>;
 	}>
 ) {
 	return prisma.workout.create({
@@ -38,14 +45,28 @@ async function seedPriorWorkout(
 					sets: {
 						create: entry.sets.map((s, setIndex) => ({
 							setIndex,
-							reps: s.reps,
-							load: s.load,
-							RIR: s.RIR ?? 1,
-							skipped: s.skipped ?? false
+							reps: s.reps ?? 0,
+							load: s.load ?? 0,
+							RIR: s.RIR ?? 0,
+							skipped: s.skipped ?? false,
+							timeSeconds: s.timeSeconds ?? null,
+							distanceMeters: s.distanceMeters ?? null
 						}))
 					}
 				}))
 			}
+		}
+	});
+}
+
+async function seedCardioExercise(userId: string, name: string, distanceUnit: DistanceUnit) {
+	return prisma.exercise.create({
+		data: {
+			userId,
+			name,
+			targetMuscleGroup: 'Cardio',
+			measure: 'DistanceTime',
+			distanceUnit
 		}
 	});
 }
@@ -60,10 +81,10 @@ async function startBlankWorkout(page: Page) {
 	await page.waitForURL(/\/workouts\/manage\/exercises/);
 }
 
-function daysAgo(days: number, hour = 10) {
+function daysAgo(days: number, hour = 10, minute = 0) {
 	const d = new Date();
 	d.setDate(d.getDate() - days);
-	d.setHours(hour, 0, 0, 0);
+	d.setHours(hour, minute, 0, 0);
 	return d;
 }
 
@@ -78,10 +99,60 @@ async function fillAndTickSet(page: Page, name: string, setNum: number, load: st
 	await expect(page.getByTestId(`${name}-set-${setNum}-action`)).toHaveAttribute('aria-checked', 'true');
 }
 
+async function fillAndTickCardioSet(page: Page, name: string, setNum: number, time: string, distance: string) {
+	const id = escId(name);
+	await page.locator(`[id="${id}-set-${setNum}-time"]`).fill(time);
+	await page.locator(`[id="${id}-set-${setNum}-distance"]`).fill(distance);
+	await page.getByTestId(`${name}-set-${setNum}-action`).click();
+	await expect(page.getByTestId(`${name}-set-${setNum}-action`)).toHaveAttribute('aria-checked', 'true');
+}
+
 async function waitForRecordBests(page: Page, trigger: () => Promise<unknown>) {
 	const done = page.waitForResponse((res) => RECORD_BESTS_RE.test(res.url()) && res.status() === 200);
 	await trigger();
 	await done;
+}
+
+function makeOutboxEntry(userId: string, exerciseName: string, state: 'waiting' | 'refused', startedAt: Date) {
+	const clientId = createId();
+	const startedIso = startedAt.toISOString();
+	const endedIso = new Date(Math.min(Date.now(), startedAt.getTime() + 60_000)).toISOString();
+	return {
+		clientId,
+		userId,
+		queuedAt: startedIso,
+		label: 'Morning workout',
+		state,
+		attempts: state === 'refused' ? 1 : 0,
+		lastAttemptAt: state === 'refused' ? startedIso : null,
+		lastError: state === 'refused' ? 'Workout refused' : null,
+		request: {
+			clientId,
+			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+			workoutData: {
+				startedAt: startedIso,
+				endedAt: endedIso,
+				routineName: null,
+				userBodyweight: 80,
+				countsForProgression: true
+			},
+			workoutExercises: [
+				{
+					name: exerciseName,
+					targetMuscleGroup: 'FrontDelts',
+					customMuscleGroup: null,
+					bodyweightFraction: null,
+					setType: 'Straight',
+					repRangeStart: 5,
+					repRangeEnd: 10,
+					weightUnit: 'KG',
+					exerciseIndex: 0
+				}
+			],
+			workoutExercisesSets: [[{ setIndex: 0, reps: 5, load: 60, RIR: 1, skipped: false }]],
+			workoutExercisesMiniSets: [[[]]]
+		}
+	};
 }
 
 test('live tick, stronger set moves medal without repeat alert, reload persists without repeat alert, untick updates immediately', async ({
@@ -104,6 +175,12 @@ test('live tick, stronger set moves medal without repeat alert, reload persists 
 	await expect(page.getByTestId('Bench press-pr-alert')).toBeVisible();
 	await expect(page.getByTestId('pr-live-region')).toContainText('New record on Bench press');
 
+	// Verify localStorage never persists baselines or legacy liveRecordState
+	const savedState = await page.evaluate(() => JSON.parse(localStorage.getItem('workoutRunes') ?? 'null'));
+	expect(savedState?.liveRecordState).toBeUndefined();
+	expect(savedState?.liveSessionId).toBeUndefined();
+	expect(typeof savedState?.workoutData?.clientId).toBe('string');
+
 	// Wait for transient alert pill to auto-hide before checking that stronger set does not repeat alert
 	await expect(page.getByTestId('Bench press-pr-alert')).toHaveCount(0, { timeout: 7000 });
 
@@ -114,8 +191,8 @@ test('live tick, stronger set moves medal without repeat alert, reload persists 
 	await expect(page.getByTestId('Bench press-set-1-medal')).toHaveCount(0);
 	await expect(page.getByTestId('Bench press-pr-alert')).toHaveCount(0);
 
-	// Reload keeps set 2 & session medals and does NOT re-fire alert
-	await page.reload();
+	// Reload keeps set 2 & session medals (via fresh recordBests) and does NOT re-fire alert
+	await waitForRecordBests(page, () => page.reload());
 	await expect(page.getByTestId('Bench press-set-2-medal')).toBeVisible();
 	await expect(page.getByTestId('Bench press-session-medal')).toBeVisible();
 	await expect(page.getByTestId('Bench press-pr-alert')).toHaveCount(0);
@@ -127,6 +204,157 @@ test('live tick, stronger set moves medal without repeat alert, reload persists 
 	await page.getByTestId('Bench press-set-1-action').click();
 	await expect(page.getByTestId('Bench press-set-1-medal')).toHaveCount(0);
 	await expect(page.getByTestId('Bench press-session-medal')).toHaveCount(0);
+});
+
+test('unticking 110x5 while 90x8 remains retires alert pill, clears live region, and preserves announced dedupe', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [{ name: 'Flat bench', targetMuscleGroup: 'Chest' }]);
+	const bench = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Flat bench' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: bench.id, name: bench.name, sets: [{ reps: 8, load: 90, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Flat bench']));
+
+	// Set 1 matches prior 90x8 (quiet)
+	await fillAndTickSet(page, 'Flat bench', 1, '90', '8', '1');
+	await expect(page.getByTestId('Flat bench-pr-alert')).toHaveCount(0);
+
+	// Set 2 110x5 beats 1RM & Weight (and sessionVolume/sessionReps) -> alert pill & live region announce
+	await page.getByTestId('Flat bench-add-set').click();
+	await fillAndTickSet(page, 'Flat bench', 2, '110', '5', '1');
+	await expect(page.getByTestId('Flat bench-pr-alert')).toBeVisible();
+	await expect(page.getByTestId('pr-live-region')).toContainText('Flat bench');
+
+	// Untick set 2 immediately -> alert pill retires and live region clears
+	await page.getByTestId('Flat bench-set-2-action').click();
+	await expect(page.getByTestId('Flat bench-pr-alert')).toHaveCount(0);
+	await expect(page.getByTestId('pr-live-region')).toHaveText('');
+
+	// Re-tick set 2 -> medal returns, but announced dedupe prevents alert pill replay
+	await page.getByTestId('Flat bench-set-2-action').click();
+	await expect(page.getByTestId('Flat bench-set-2-medal')).toBeVisible();
+	await expect(page.getByTestId('Flat bench-pr-alert')).toHaveCount(0);
+});
+
+test('simultaneous two-exercise records combine into one polite aria-live announcement and do not replay on reload', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [
+		{ name: 'Alpha press', targetMuscleGroup: 'Chest' },
+		{ name: 'Beta squat', targetMuscleGroup: 'Quads' }
+	]);
+	const alpha = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Alpha press' } });
+	const beta = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Beta squat' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: alpha.id, name: alpha.name, sets: [{ reps: 5, load: 80, RIR: 1 }] },
+		{ exerciseId: beta.id, name: beta.name, targetMuscleGroup: 'Quads', sets: [{ reps: 5, load: 120, RIR: 1 }] }
+	]);
+
+	let releaseHold!: () => void;
+	const holdPromise = new Promise<void>((resolve) => {
+		releaseHold = resolve;
+	});
+	let holdActive = true;
+	await page.route(RECORD_BESTS_RE, async (route) => {
+		if (holdActive) {
+			const response = await route.fetch();
+			await holdPromise;
+			await route.fulfill({ response });
+			return;
+		}
+		await route.continue();
+	});
+
+	await startBlankWorkout(page);
+	await quickAdd(page, ['Alpha press', 'Beta squat']);
+	await fillAndTickSet(page, 'Alpha press', 1, '90', '5', '1');
+	await fillAndTickSet(page, 'Beta squat', 1, '130', '5', '1');
+
+	// Release held snapshot so both exercises qualify in the SAME sync pass
+	holdActive = false;
+	releaseHold();
+
+	const liveRegion = page.getByTestId('pr-live-region');
+	await expect(liveRegion).toContainText('Alpha press');
+	await expect(liveRegion).toContainText('Beta squat');
+	await expect(page.getByTestId('Alpha press-pr-alert')).toBeVisible();
+	await expect(page.getByTestId('Beta squat-pr-alert')).toBeVisible();
+
+	// Reload does not replay alerts or announcements
+	await waitForRecordBests(page, () => page.reload());
+	await expect(page.getByTestId('Alpha press-pr-alert')).toHaveCount(0);
+	await expect(page.getByTestId('Beta squat-pr-alert')).toHaveCount(0);
+	await expect(liveRegion).toHaveText('');
+});
+
+test('two-context updates: newer workout, LB->KG unit change, and exercise rename invalidate medals on reload', async ({
+	page,
+	userData
+}) => {
+	// 1. Newer workout saved in another context (115 kg) removes stale 105 kg medal on reload
+	await createExercises(userData.userId, [{ name: 'Sync bench', targetMuscleGroup: 'Chest' }]);
+	const syncBench = await prisma.exercise.findFirstOrThrow({
+		where: { userId: userData.userId, name: 'Sync bench' }
+	});
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: syncBench.id, name: syncBench.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Sync bench']));
+	await fillAndTickSet(page, 'Sync bench', 1, '105', '5', '1');
+	await expect(page.getByTestId('Sync bench-set-1-medal')).toBeVisible();
+
+	await seedPriorWorkout(userData.userId, new Date(Date.now() - 10_000), [
+		{ exerciseId: syncBench.id, name: syncBench.name, sets: [{ reps: 5, load: 115, RIR: 1 }] }
+	]);
+	await waitForRecordBests(page, () => page.reload());
+	await expect(page.getByTestId('Sync bench-set-1-medal')).toHaveCount(0);
+
+	// 2. Rename elsewhere: old draft name no longer matches renamed exercise ID
+	await prisma.exercise.update({ where: { id: syncBench.id }, data: { name: 'Sync bench renamed' } });
+	await page.evaluate(() => {
+		const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+		if (raw?.workoutExercises?.[0]?.sets?.[0]) raw.workoutExercises[0].sets[0].load = 150;
+		localStorage.setItem('workoutRunes', JSON.stringify(raw));
+	});
+	await waitForRecordBests(page, () => page.reload());
+	await expect(page.getByTestId('Sync bench-set-1-medal')).toHaveCount(0);
+
+	// 3. LB -> KG change (99.896 vs 99.90 kg): rounds same in KG -> 0 medals after reload
+	await prisma.userSettings.upsert({
+		where: { userId: userData.userId },
+		create: { userId: userData.userId, homeWeightUnit: 'LB' },
+		update: { homeWeightUnit: 'LB' }
+	});
+	await createExercises(userData.userId, [{ name: 'Unit bench', targetMuscleGroup: 'Chest' }]);
+	const unitBench = await prisma.exercise.findFirstOrThrow({
+		where: { userId: userData.userId, name: 'Unit bench' }
+	});
+	await seedPriorWorkout(userData.userId, daysAgo(4), [
+		{ exerciseId: unitBench.id, name: unitBench.name, sets: [{ reps: 1, load: 99.896, RIR: 0 }] }
+	]);
+
+	await page.evaluate(() => localStorage.removeItem('workoutRunes'));
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Unit bench']));
+	// Force KG draft load 99.90 while home unit is LB (220.23 vs 220.24 lb -> medal in LB)
+	await page.getByTestId('Unit bench-unit-toggle').click();
+	await fillAndTickSet(page, 'Unit bench', 1, '99.9', '1', '0');
+	await expect(page.getByTestId('Unit bench-set-1-medal')).toBeVisible();
+
+	await prisma.userSettings.upsert({
+		where: { userId: userData.userId },
+		create: { userId: userData.userId, homeWeightUnit: 'KG' },
+		update: { homeWeightUnit: 'KG' }
+	});
+	await waitForRecordBests(page, () => page.reload());
+	await expect(page.getByTestId('Unit bench-set-1-medal')).toHaveCount(0);
 });
 
 test('unticked set & unticked mini-set ignored, Finish compact+peek summary, unchanged save payload, and Profile/Dashboard parity', async ({
@@ -153,7 +381,6 @@ test('unticked set & unticked mini-set ignored, Finish compact+peek summary, unc
 	await startBlankWorkout(page);
 	await waitForRecordBests(page, () => quickAdd(page, ['Back squat']));
 	await fillAndTickSet(page, 'Back squat', 1, '110', '5', '1');
-	// Add populated BUT UNTICKED set 2 with huge load (200 kg) -> must NOT earn medal!
 	await page.getByTestId('Back squat-add-set').click();
 	await page.locator('[id="Back\\ squat-set-2-load"]').fill('200');
 	await page.locator('[id="Back\\ squat-set-2-reps"]').fill('5');
@@ -161,23 +388,48 @@ test('unticked set & unticked mini-set ignored, Finish compact+peek summary, unc
 	await expect(page.getByTestId('Back squat-set-1-medal')).toBeVisible();
 	await expect(page.getByTestId('Back squat-set-2-medal')).toHaveCount(0);
 
-	// Add curl (inherits Drop set type from prior workout), tick set 1 matching prior (no PR), add populated UNTICKED mini-set -> must stay quiet!
 	await waitForRecordBests(page, () => quickAdd(page, ['Bicep curl']));
 	await fillAndTickSet(page, 'Bicep curl', 1, '20', '8', '1');
 	await page.getByLabel('add-mini-set-to-set-1-of-Bicep curl').click();
 	await page.locator('[id="Bicep\\ curl-set-1-mini-set-1-load"]').fill('15');
 	await page.locator('[id="Bicep\\ curl-set-1-mini-set-1-reps"]').fill('10');
 	await page.locator('[id="Bicep\\ curl-set-1-mini-set-1-RIR"]').fill('0');
-	// Curl's mini-set is unticked so curl must earn NO medals
 	await expect(page.getByTestId('Bicep curl-set-1-medal')).toHaveCount(0);
 	await expect(page.getByTestId('Bicep curl-session-medal')).toHaveCount(0);
 
-	// Proceed to Finish (strip unticked set & unticked mini-set)
+	const draftClientId = await page.evaluate(
+		() => JSON.parse(localStorage.getItem('workoutRunes') ?? 'null')?.workoutData?.clientId as string | undefined
+	);
+	expect(typeof draftClientId).toBe('string');
+
+	let sawDraftClientId = false;
+	await page.context().route(RECORD_BESTS_RE, async (route) => {
+		const rawInput = new URL(route.request().url()).searchParams.get('input') ?? '';
+		if (draftClientId && rawInput.includes(draftClientId)) sawDraftClientId = true;
+		await route.continue();
+	});
+
+	// Inject a legacy skipped set row on Back squat so we confirm Save keeps zeroed [0,0,0] skipped rows
+	await page.evaluate(() => {
+		const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+		raw.workoutExercises[0].sets.push({
+			reps: 99,
+			load: 250,
+			RIR: 0,
+			skipped: true,
+			completed: true,
+			miniSets: []
+		});
+		localStorage.setItem('workoutRunes', JSON.stringify(raw));
+	});
+	await waitForRecordBests(page, () => page.reload());
+	expect(sawDraftClientId).toBe(true);
+	await page.context().unroute(RECORD_BESTS_RE);
+
 	await page.getByRole('button', { name: 'Next' }).click();
 	await page.getByRole('button', { name: 'Remove and finish' }).click();
 	await page.waitForURL(/\/workouts\/manage\/overview/);
 
-	// Compact + tap to peek summary shows Back squat 110 kg (NOT 200 kg) and NO Bicep curl
 	const summary = page.getByTestId('finish-records-summary');
 	await expect(summary).toBeVisible();
 	await expect(summary).toContainText('new records in this workout');
@@ -188,10 +440,10 @@ test('unticked set & unticked mini-set ignored, Finish compact+peek summary, unc
 	await expect(list).toContainText('Back squat');
 	await expect(list).toContainText('110 kg');
 	await expect(list).not.toContainText('200 kg');
+	await expect(list).not.toContainText('250 kg');
 	await expect(list).not.toContainText('Bicep curl');
-	await expect(list).toContainText('Confirmed on Profile & Dashboard once saved.');
+	await expect(list).toContainText('Based on your history right now. Profile and Dashboard update after you save.');
 
-	// Intercept workouts.create request to confirm payload shape has no live-record metadata
 	let createBody = '';
 	await page.route(CREATE_RE, async (route) => {
 		createBody = route.request().postData() ?? '';
@@ -200,10 +452,17 @@ test('unticked set & unticked mini-set ignored, Finish compact+peek summary, unc
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	await page.waitForURL('/workouts');
 	expect(createBody).not.toContain('liveRecordState');
+	expect(createBody).not.toContain('liveRecordAnnounced');
 	expect(createBody).not.toContain('announced');
 	expect(createBody).not.toContain('baselines');
+	const parsedCreate = JSON.parse(createBody);
+	const createInput = parsedCreate?.json ?? parsedCreate?.[0]?.json ?? parsedCreate;
+	expect(createInput?.clientId).toBe(draftClientId);
+	expect(createInput?.workoutExercisesSets?.[0]).toEqual([
+		expect.objectContaining({ reps: 5, load: 110, RIR: 1, skipped: false, setIndex: 0 }),
+		expect.objectContaining({ reps: 0, load: 0, RIR: 0, skipped: true, setIndex: 1 })
+	]);
 
-	// Verify Profile and Dashboard agree with live preview
 	await page.goto('/profile');
 	await expect(page.getByTestId('profile-records-section')).toContainText('Back squat');
 	await expect(page.getByTestId('profile-records-section')).not.toContainText('Bicep curl');
@@ -215,7 +474,7 @@ test('unticked set & unticked mini-set ignored, Finish compact+peek summary, unc
 	await expect(page.getByTestId('personal-records-section')).not.toContainText('Bicep curl');
 });
 
-test('queued earlier workout today refreshes live baseline automatically once workoutOutbox flushes', async ({
+test('pending workoutOutbox hard-blocks medals before flush with distinct waiting vs refused copy and releases after flush', async ({
 	page,
 	userData
 }) => {
@@ -227,12 +486,9 @@ test('queued earlier workout today refreshes live baseline automatically once wo
 		{ exerciseId: ohp.id, name: ohp.name, targetMuscleGroup: 'FrontDelts', sets: [{ reps: 5, load: 50, RIR: 1 }] }
 	]);
 
-	// Queue an earlier-today workout (60 kg × 5) using today's local calendar day so midnight never shifts it
-	const clientId = createId();
 	const now = new Date();
-	const earlierTodayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-	const earlierToday = earlierTodayDate.toISOString();
-	const earlierEnded = new Date(Math.min(now.getTime(), earlierTodayDate.getTime() + 60_000)).toISOString();
+	const earlierToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+	const waitingEntry = makeOutboxEntry(userData.userId, 'Overhead press', 'waiting', earlierToday);
 	await page.addInitScript(
 		({ key, entry }) => {
 			if (!sessionStorage.getItem('seededPrOutbox')) {
@@ -240,57 +496,63 @@ test('queued earlier workout today refreshes live baseline automatically once wo
 				sessionStorage.setItem('seededPrOutbox', 'yes');
 			}
 		},
-		{
-			key: OUTBOX_KEY,
-			entry: {
-				clientId,
-				userId: userData.userId,
-				queuedAt: earlierToday,
-				label: 'Morning workout',
-				state: 'waiting',
-				attempts: 0,
-				lastAttemptAt: null,
-				lastError: null,
-				request: {
-					clientId,
-					timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-					workoutData: {
-						startedAt: earlierToday,
-						endedAt: earlierEnded,
-						routineName: null,
-						userBodyweight: 80,
-						countsForProgression: true
-					},
-					workoutExercises: [
-						{
-							name: 'Overhead press',
-							targetMuscleGroup: 'FrontDelts',
-							customMuscleGroup: null,
-							bodyweightFraction: null,
-							setType: 'Straight',
-							repRangeStart: 5,
-							repRangeEnd: 10,
-							weightUnit: 'KG',
-							exerciseIndex: 0
-						}
-					],
-					workoutExercisesSets: [[{ setIndex: 0, reps: 5, load: 60, RIR: 1, skipped: false }]],
-					workoutExercisesMiniSets: [[[]]]
-				}
-			}
-		}
+		{ key: OUTBOX_KEY, entry: waitingEntry }
 	);
 
-	// Block workouts.create so beforeStart leaves the queued 60 kg workout unsent while Workout #2 opens
+	// Block workouts.create so the queued 60 kg workout stays unsent while Workout #2 runs
 	await page.route(CREATE_RE, (route) => route.abort('internetdisconnected'));
 	await startBlankWorkout(page);
 	await waitForRecordBests(page, () => quickAdd(page, ['Overhead press']));
 
-	// Unsent queued workout is not yet in server baseline: 55 kg beats yesterday's 50 kg
+	// HARD-BLOCKED BEFORE FLUSH: even 55 kg (> saved 50 kg) must show zero medals, zero pills, empty live region
 	await fillAndTickSet(page, 'Overhead press', 1, '55', '5', '1');
-	await expect(page.getByTestId('Overhead press-set-1-medal')).toBeVisible();
+	await expect(page.getByTestId('Overhead press-set-1-medal')).toHaveCount(0);
+	await expect(page.getByTestId('Overhead press-pr-alert')).toHaveCount(0);
+	await expect(page.getByTestId('pr-live-region')).toHaveText('');
 
-	// Reconnect so workoutOutbox flushes 60 kg -> sentCount increments -> recordBests refreshes live!
+	// Finish screen shows non-blocking WAITING note while Save stays enabled
+	await page.getByRole('button', { name: 'Next' }).click();
+	await page.waitForURL(/\/workouts\/manage\/overview/);
+	await expect(page.getByTestId('finish-records-outbox-note')).toContainText('waits to send');
+	await expect(page.getByTestId('finish-records-summary')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+
+	// Switch queued entry to refused via cross-tab storage event -> distinct refused/needs-action copy!
+	const refusedEntry = { ...waitingEntry, state: 'refused' as const, lastError: 'Refused' };
+	await page.evaluate(
+		({ key, entry }) => {
+			localStorage.setItem(key, JSON.stringify([entry]));
+			window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify([entry]) }));
+		},
+		{ key: OUTBOX_KEY, entry: refusedEntry }
+	);
+	await expect(page.getByTestId('finish-records-outbox-note')).toContainText('refused or needs action');
+
+	// Clear outbox while Finish stays open -> automatically revalidates & reveals 55 kg summary without leaving Finish
+	const afterDiscardBests = page.waitForResponse((res) => RECORD_BESTS_RE.test(res.url()) && res.status() === 200);
+	await page.evaluate((key) => {
+		localStorage.setItem(key, JSON.stringify([]));
+		window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify([]) }));
+	}, OUTBOX_KEY);
+	await afterDiscardBests;
+	await expect(page.getByTestId('finish-records-outbox-note')).toHaveCount(0);
+	await expect(page.getByTestId('finish-records-summary')).toBeVisible();
+
+	// Re-queue waiting entry while still on Finish -> note returns and summary hides immediately
+	await page.evaluate(
+		({ key, entry }) => {
+			localStorage.setItem(key, JSON.stringify([entry]));
+			window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify([entry]) }));
+		},
+		{ key: OUTBOX_KEY, entry: waitingEntry }
+	);
+	await expect(page.getByTestId('finish-records-outbox-note')).toContainText('waits to send');
+	await expect(page.getByTestId('finish-records-summary')).toHaveCount(0);
+
+	// Back to exercises, reconnect and flush 60 kg -> fresh recordBests releases blocker!
+	await page.getByRole('button', { name: 'Previous' }).click();
+	await page.waitForURL(/\/workouts\/manage\/exercises/);
+
 	await page.unroute(CREATE_RE);
 	const flushedCreate = page.waitForResponse((res) => CREATE_RE.test(res.url()) && res.status() === 200);
 	const refreshedBests = page.waitForResponse((res) => RECORD_BESTS_RE.test(res.url()) && res.status() === 200);
@@ -298,8 +560,8 @@ test('queued earlier workout today refreshes live baseline automatically once wo
 	await flushedCreate;
 	await refreshedBests;
 
-	// 55 kg medal disappears immediately against the newly flushed 60 kg workout; 65 kg earns a medal
-	// (without repeating the already-announced alert pill for Overhead press in this workout)!
+	// Against flushed 60 kg: 55 kg stays quiet; 65 kg now earns a medal (without repeating the alert
+	// already announced when the outbox was temporarily cleared on Finish)
 	await expect(page.getByTestId('Overhead press-set-1-medal')).toHaveCount(0);
 	await page.getByTestId('Overhead press-set-1-action').click();
 	await fillAndTickSet(page, 'Overhead press', 1, '65', '5', '1');
@@ -307,9 +569,8 @@ test('queued earlier workout today refreshes live baseline automatically once wo
 	await expect(page.getByTestId('Overhead press-pr-alert')).toHaveCount(0);
 });
 
-test('offline start stays quiet without errors and recovers live medals on reconnect', async ({
+test('failed online baseline fetch auto-retries once, shows non-blocking Finish unavailable+Retry, and recovers', async ({
 	page,
-	context,
 	userData
 }) => {
 	await createExercises(userData.userId, [{ name: 'Deadlift', targetMuscleGroup: 'Hamstrings' }]);
@@ -318,23 +579,205 @@ test('offline start stays quiet without errors and recovers live medals on recon
 		{ exerciseId: dl.id, name: dl.name, targetMuscleGroup: 'Hamstrings', sets: [{ reps: 5, load: 140, RIR: 1 }] }
 	]);
 
+	let attempts = 0;
+	await page.route(RECORD_BESTS_RE, (route) => {
+		attempts++;
+		return route.abort('internetdisconnected');
+	});
+
 	await startBlankWorkout(page);
-	await page.route(RECORD_BESTS_RE, (route) => route.abort('internetdisconnected'));
 	await quickAdd(page, ['Deadlift']);
 	await fillAndTickSet(page, 'Deadlift', 1, '150', '5', '1');
-	// Offline / failed baseline fetch -> logging works with zero false medals or alerts
 	await expect(page.getByTestId('Deadlift-set-1-medal')).toHaveCount(0);
-	await expect(page.getByTestId('Deadlift-pr-alert')).toHaveCount(0);
+	await expect.poll(() => attempts).toBeGreaterThanOrEqual(2);
 
-	// Reconnect -> online event retries baseline fetch and medal/alert appear
+	// Navigate to Finish -> non-blocking unavailable message + Retry button, Save stays enabled!
+	await page.getByRole('button', { name: 'Next' }).click();
+	await page.waitForURL(/\/workouts\/manage\/overview/);
+	await expect(page.getByTestId('finish-records-unavailable')).toContainText(
+		"Couldn't check personal records right now. Saving still works."
+	);
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+
+	// Restore network and click Retry -> summary appears
 	await page.unroute(RECORD_BESTS_RE);
-	await context.setOffline(false);
-	await waitForRecordBests(page, () => page.evaluate(() => window.dispatchEvent(new Event('online'))));
-	await expect(page.getByTestId('Deadlift-set-1-medal')).toBeVisible();
-	await expect(page.getByTestId('Deadlift-pr-alert')).toBeVisible();
+	await waitForRecordBests(page, () => page.getByTestId('finish-records-retry').click());
+	await expect(page.getByTestId('finish-records-summary')).toBeVisible();
 });
 
-test('past workout edit makes zero recordBests calls and shows no medals, alerts, or finish summary', async ({
+test('cardio distance unit mismatch (KM->MI quiet, MI->KM 4.828 km) and metre precision (4,998 m -> 5,000 m) across alert, Finish, Profile, and Dashboard', async ({
+	page,
+	userData
+}) => {
+	// 1. KM -> MI (draft logs 3 km while server changed to MI -> 3000 m < 4500 m -> quiet)
+	const kmToMi = await seedCardioExercise(userData.userId, 'Run km to mi', 'KM');
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{
+			exerciseId: kmToMi.id,
+			name: kmToMi.name,
+			targetMuscleGroup: 'Cardio',
+			sets: [{ distanceMeters: 4500, timeSeconds: 1200 }]
+		}
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Run km to mi']));
+	await prisma.exercise.update({ where: { id: kmToMi.id }, data: { distanceUnit: 'MI' } });
+	await fillAndTickCardioSet(page, 'Run km to mi', 1, '15:00', '3');
+	await waitForRecordBests(page, () => page.evaluate(() => window.dispatchEvent(new Event('focus'))));
+	await expect(page.getByTestId('Run km to mi-set-1-medal')).toHaveCount(0);
+
+	// 2. Metre precision: 4,998 m -> 5,000 m shows 5.000 km / prev 4.998 km across live, Finish, Profile, Dashboard
+	const track = await seedCardioExercise(userData.userId, 'Track run', 'KM');
+	await seedPriorWorkout(userData.userId, daysAgo(2), [
+		{
+			exerciseId: track.id,
+			name: track.name,
+			targetMuscleGroup: 'Cardio',
+			sets: [{ distanceMeters: 4998, timeSeconds: 1200 }]
+		}
+	]);
+	await page.evaluate(() => localStorage.removeItem('workoutRunes'));
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Track run']));
+	await fillAndTickCardioSet(page, 'Track run', 1, '20:00', '5');
+	await expect(page.getByTestId('Track run-set-1-medal')).toBeVisible();
+	await expect(page.getByTestId('pr-live-region')).toContainText('5.000 km');
+
+	await page.getByRole('button', { name: 'Next' }).click();
+	await page.waitForURL(/\/workouts\/manage\/overview/);
+	await page.getByTestId('finish-records-toggle').click();
+	await expect(page.getByTestId('finish-records-list')).toContainText('5.000 km');
+	await expect(page.getByTestId('finish-records-list')).toContainText('4.998 km');
+
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await page.waitForURL('/workouts');
+
+	await page.goto('/profile');
+	await expect(page.getByTestId('profile-records-section')).toContainText('5.000 km');
+
+	await page.goto('/dashboard');
+	await expect(page.getByTestId('personal-records-section')).toContainText('5.000 km');
+	await expect(page.getByTestId('personal-records-section')).toContainText('4.998 km');
+
+	// 3. Reverse MI -> KM: draft logs 3 mi (4828.032 m) while server changed to KM (4500 m history),
+	//    with Finish recordBests held so we verify loading UI + Save stays enabled before resolving to 4.828 km!
+	const miToKm = await seedCardioExercise(userData.userId, 'Run mi to km', 'MI');
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{
+			exerciseId: miToKm.id,
+			name: miToKm.name,
+			targetMuscleGroup: 'Cardio',
+			sets: [{ distanceMeters: 4500, timeSeconds: 1200 }]
+		}
+	]);
+	await page.evaluate(() => localStorage.removeItem('workoutRunes'));
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Run mi to km']));
+	await prisma.exercise.update({ where: { id: miToKm.id }, data: { distanceUnit: 'KM' } });
+	await fillAndTickCardioSet(page, 'Run mi to km', 1, '20:00', '3');
+
+	let releaseFinish!: () => void;
+	const holdFinish = new Promise<void>((resolve) => {
+		releaseFinish = resolve;
+	});
+	let markFulfilled!: () => void;
+	const fulfilled = new Promise<void>((resolve) => {
+		markFulfilled = resolve;
+	});
+	let heldOnFinish = false;
+	await page.context().route(RECORD_BESTS_RE, async (route) => {
+		if (!heldOnFinish) {
+			heldOnFinish = true;
+			const response = await route.fetch();
+			await holdFinish;
+			await route.fulfill({ response });
+			markFulfilled();
+			return;
+		}
+		await route.continue();
+	});
+	await page.getByRole('button', { name: 'Next' }).click();
+	await page.waitForURL(/\/workouts\/manage\/overview/);
+	await expect.poll(() => heldOnFinish).toBe(true);
+	await expect(page.getByTestId('finish-records-loading')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+	releaseFinish();
+	await fulfilled;
+	await page.context().unroute(RECORD_BESTS_RE);
+
+	await expect(page.getByTestId('finish-records-loading')).toHaveCount(0);
+	await expect(page.getByTestId('finish-records-summary')).toBeVisible();
+	await page.getByTestId('finish-records-toggle').click();
+	await expect(page.getByTestId('finish-records-list')).toContainText('4.828 km');
+	await expect(page.getByTestId('finish-records-list')).toContainText('4.500 km');
+});
+
+test('future-time refusal and both retime guards revalidate Finish screen accurately', async ({ page, userData }) => {
+	await createExercises(userData.userId, [{ name: 'Retime squat', targetMuscleGroup: 'Quads' }]);
+	const sq = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Retime squat' } });
+	const baseDay = daysAgo(2, 10, 0);
+	const pad = (n: number) => String(n).padStart(2, '0');
+	const baseDateStr = `${baseDay.getFullYear()}-${pad(baseDay.getMonth() + 1)}-${pad(baseDay.getDate())}`;
+
+	// First-ever workout at 10:00 = 100 kg; second workout at 11:00 = 115 kg
+	await seedPriorWorkout(userData.userId, daysAgo(2, 10, 0), [
+		{ exerciseId: sq.id, name: sq.name, targetMuscleGroup: 'Quads', sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+	await seedPriorWorkout(userData.userId, daysAgo(2, 11, 0), [
+		{ exerciseId: sq.id, name: sq.name, targetMuscleGroup: 'Quads', sets: [{ reps: 5, load: 115, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Retime squat']));
+	await fillAndTickSet(page, 'Retime squat', 1, '110', '5', '1');
+
+	// Set start time >2h in the future -> Save refused with times-to-fix & Finish summary hidden
+	const futureAt = new Date(Date.now() + 3 * 3600_000);
+	await page.evaluate((iso) => {
+		const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+		if (raw?.workoutData) raw.workoutData.startedAt = iso;
+		localStorage.setItem('workoutRunes', JSON.stringify(raw));
+	}, futureAt.toISOString());
+	await page.goto('/workouts/manage/overview');
+	await expect(page.getByTestId('finish-records-summary')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('times-to-fix')).toBeVisible();
+	await expect(page.locator('#workout-date')).toBeVisible();
+
+	// Guard 1: retime 110 kg to 08:00 (before first-ever 10:00 100 kg) -> 0 medals
+	await waitForRecordBests(page, async () => {
+		await page.locator('#workout-date').fill(baseDateStr);
+		await page.locator('#workout-start-time').fill('08:00');
+		await page.locator('#workout-start-time').dispatchEvent('change');
+	});
+	await expect(page.getByTestId('finish-records-summary')).toHaveCount(0);
+
+	// Guard 2: retime 110 kg to 10:30 (strictly between 10:00 100 kg and 11:00 115 kg) -> 0 medals
+	await waitForRecordBests(page, async () => {
+		await page.locator('#workout-start-time').fill('10:30');
+		await page.locator('#workout-start-time').dispatchEvent('change');
+	});
+	await expect(page.getByTestId('finish-records-summary')).toHaveCount(0);
+
+	// Control: retime to 12:00 (after 11:00 115 kg), go Previous to bump load to 120 kg, return to Finish
+	await waitForRecordBests(page, async () => {
+		await page.locator('#workout-start-time').fill('12:00');
+		await page.locator('#workout-start-time').dispatchEvent('change');
+	});
+	await page.getByRole('button', { name: 'Previous' }).click();
+	await page.waitForURL(/\/workouts\/manage\/exercises/);
+	await page.getByTestId('Retime squat-set-1-action').click();
+	await fillAndTickSet(page, 'Retime squat', 1, '120', '5', '1');
+	await waitForRecordBests(page, () => page.getByRole('button', { name: 'Next' }).click());
+	await page.waitForURL(/\/workouts\/manage\/overview/);
+	await expect(page.getByTestId('finish-records-summary')).toBeVisible();
+	await page.getByTestId('finish-records-toggle').click();
+	await expect(page.getByTestId('finish-records-list')).toContainText('120 kg');
+	await expect(page.getByTestId('finish-records-list')).toContainText('100 kg');
+});
+
+test('past workout edit makes zero recordBests calls, preserves skipped set row in editById, and shows no medals, alerts, or finish summary', async ({
 	page,
 	userData
 }) => {
@@ -344,12 +787,26 @@ test('past workout edit makes zero recordBests calls and shows no medals, alerts
 		{ exerciseId: row.id, name: row.name, targetMuscleGroup: 'Lats', sets: [{ reps: 8, load: 60, RIR: 1 }] }
 	]);
 	const latest = await seedPriorWorkout(userData.userId, daysAgo(2), [
-		{ exerciseId: row.id, name: row.name, targetMuscleGroup: 'Lats', sets: [{ reps: 8, load: 65, RIR: 1 }] }
+		{
+			exerciseId: row.id,
+			name: row.name,
+			targetMuscleGroup: 'Lats',
+			sets: [
+				{ reps: 8, load: 65, RIR: 1, skipped: false },
+				{ reps: 0, load: 0, RIR: 0, skipped: true }
+			]
+		}
 	]);
 
 	let recordBestsCalls = 0;
 	await page.route(RECORD_BESTS_RE, async (route) => {
 		recordBestsCalls++;
+		await route.continue();
+	});
+
+	let editBody = '';
+	await page.route(/\/trpc\/workouts\.editById/, async (route) => {
+		editBody = route.request().postData() ?? '';
 		await route.continue();
 	});
 
@@ -367,7 +824,16 @@ test('past workout edit makes zero recordBests calls and shows no medals, alerts
 	await page.getByRole('button', { name: 'Next' }).click();
 	await page.waitForURL(/\/workouts\/manage\/overview/);
 	await expect(page.getByTestId('finish-records-summary')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await page.waitForURL('/workouts');
+
 	expect(recordBestsCalls).toBe(0);
+	const parsedEdit = JSON.parse(editBody);
+	const editInput = parsedEdit?.json ?? parsedEdit?.[0]?.json ?? parsedEdit;
+	expect(editInput?.data?.workoutExercisesSets?.[0]).toEqual([
+		expect.objectContaining({ reps: 8, load: 300, RIR: 1, skipped: false, setIndex: 0 }),
+		expect.objectContaining({ reps: 0, load: 0, RIR: 0, skipped: true, setIndex: 1 })
+	]);
 });
 
 test('delayed stale recordBests response after discard is ignored', async ({ page, userData }) => {
@@ -398,17 +864,15 @@ test('delayed stale recordBests response after discard is ignored', async ({ pag
 	await quickAdd(page, ['Incline press']);
 	await expect.poll(() => interceptedFirst).toBe(true);
 
-	// Discard workout while baseline response is still in flight
 	await page.getByRole('button', { name: 'Discard workout' }).click();
 	await page.getByRole('button', { name: 'Yes, discard' }).click();
 	await page.waitForURL('/workouts');
 
-	// Release delayed response -> localStorage workoutRunes must remain cleared (no poisoned liveRecordState)
 	releaseFirst();
 	await page.waitForTimeout(300);
 	const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('workoutRunes') ?? 'null'));
 	expect(saved?.workoutData ?? null).toBeNull();
-	expect(saved?.liveRecordState ?? null).toBeNull();
+	expect(saved?.liveRecordAnnounced ?? null).toBeNull();
 });
 
 test('narrow-phone (320px & 390px) light and dark mode have no horizontal overflow with alert, medals, and finish peek', async ({
@@ -450,7 +914,6 @@ test('narrow-phone (320px & 390px) light and dark mode have no horizontal overfl
 			expect(overflow, `overview width=${width} dark=${dark}`).toBeLessThanOrEqual(0);
 		}
 
-		// Clean up in-progress workout before next width iteration
 		await page.evaluate(() => localStorage.removeItem('workoutRunes'));
 	}
 });

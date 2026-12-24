@@ -7,11 +7,11 @@ What changed in MyFit, newest first.
 ### Added
 
 - While logging a new workout, beating a personal record shows a crisp gold medal next to the winning set (for **1RM**, **Weight**, **Set Volume**, **Distance**, and **Duration**) or on the exercise header (for **Session Volume** and **Session Reps**), along with a compact **New PR** pill next to the exercise name once per record type per workout.
-- Tap any medal to peek at the new record and previous best, and on the **Overview** screen before saving, tap **Show** on the compact new-records summary to review everything beaten in that workout (_confirmed on Profile & Dashboard once saved_).
+- Tap any medal to peek at the new record and previous best, and on the **Overview** screen before saving, tap **Show** on the compact new-records summary to review what would count on **Profile** and **Dashboard** once saved (with a non-blocking retry notice when offline or paused while an earlier queued workout for the same exercise is waiting or needs action).
 
 ### Changed
 
-- If you log the same exercise again later on the very first day you ever did it and beat your earlier workout, that later improvement now counts as a personal record on the **Dashboard**, **Profile**, and live during workouts. Earlier workouts saved today count toward the live baseline as well, and editing a past workout stays quiet with no live medals or alerts.
+- If you log the same exercise again later on the very first day you ever did it and beat your earlier workout, that later improvement now counts as a personal record on the **Dashboard**, **Profile**, and live during workouts. Earlier workouts saved today count toward the live baseline as well, distance records compare and display with matching precision (down to single metres in `km` / `mi`), and editing a past workout stays quiet with no live medals or alerts.
 
 ## 2026-12-18: Profile now shows lifetime totals, milestones, and personal records
 

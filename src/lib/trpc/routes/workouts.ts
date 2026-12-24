@@ -1208,18 +1208,46 @@ export const workouts = t.router({
 	/** Read-only baseline lookup for live in-workout record medals and alerts */
 	recordBests: t.procedure
 		.input(
-			z.strictObject({
-				exerciseNames: z.array(z.string().trim().min(1).max(200)).max(100),
-				workoutStartedAt: z.date().or(z.string().datetime()),
-				timeZone: z.string().max(100).optional().catch(undefined)
-			})
+			z
+				.strictObject({
+					exerciseNames: z.array(z.string().trim().min(1).max(200)).max(100),
+					workoutStartedAt: z.date().or(z.string().datetime()),
+					timeZone: z.string().max(100).optional().catch(undefined),
+					clientId: z.string().cuid2().optional(),
+					dashboardFrom: z.date().or(z.string().datetime()),
+					dashboardTo: z.date().or(z.string().datetime()),
+					utcOffsetMinutes: z.number().int().min(-840).max(840).optional(),
+					days: z
+						.array(
+							z.strictObject({
+								key: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+								start: z.date().or(z.string().datetime())
+							})
+						)
+						.max(8)
+						.optional()
+				})
+				.superRefine((input, ctx) => {
+					const fromMs = new Date(input.dashboardFrom).getTime();
+					const toMs = new Date(input.dashboardTo).getTime();
+					if (Number.isNaN(fromMs) || Number.isNaN(toMs) || !(fromMs < toMs)) {
+						ctx.addIssue({ code: 'custom', message: 'dashboardFrom must be before dashboardTo' });
+					} else if (toMs - fromMs > 8 * 24 * 60 * 60 * 1000) {
+						ctx.addIssue({ code: 'custom', message: 'At most a week' });
+					}
+				})
 		)
 		.query(({ ctx, input }) =>
 			getWorkoutRecordBests({
 				userId: ctx.userId,
 				exerciseNames: input.exerciseNames,
 				workoutStartedAt: new Date(input.workoutStartedAt),
-				timeZone: input.timeZone
+				timeZone: input.timeZone,
+				clientId: input.clientId,
+				dashboardFrom: new Date(input.dashboardFrom),
+				dashboardTo: new Date(input.dashboardTo),
+				utcOffsetMinutes: input.utcOffsetMinutes,
+				days: input.days?.map((day) => ({ key: day.key, start: new Date(day.start) }))
 			})
 		)
 });

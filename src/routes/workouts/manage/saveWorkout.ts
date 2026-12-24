@@ -4,14 +4,8 @@
  */
 import { trpc } from '$lib/trpc/client';
 import type { RouterInputs } from '$lib/trpc/router';
-import {
-	browserTimeZone,
-	convertExerciseDistances,
-	convertExerciseLoads,
-	type WorkoutExerciseInProgress
-} from '$lib/utils/workoutUtils';
-import { isCardioMeasure } from '$lib/utils/measure';
-import { isLevelUnit } from '$lib/utils/weightUnits';
+import { browserTimeZone } from '$lib/utils/workoutUtils';
+import { projectExerciseForSave } from '$lib/utils/workoutSaveProjection';
 import { toast } from 'svelte-sonner';
 import { workoutRunes } from './workoutRunes.svelte';
 
@@ -25,33 +19,9 @@ export type WorkoutSaveData = RouterInputs['workouts']['create'];
  */
 export function buildWorkoutSaveData(): WorkoutSaveData | undefined {
 	if (workoutRunes.workoutData === null || workoutRunes.workoutExercises === null) return;
-	// Weights are entered in each exercise's unit and saved in kg; distances likewise, saved in metres
-	const exercisesInKg = workoutRunes.workoutExercises.map((ex) =>
-		convertExerciseDistances(convertExerciseLoads(ex, 'toKg'), 'toMeters', workoutRunes.measureOf(ex.name).distanceUnit)
+	const projected = workoutRunes.workoutExercises.map((ex, idx) =>
+		projectExerciseForSave(ex, workoutRunes.measureOf(ex.name), idx, 'save')
 	);
-	const workoutExercisesSets = exercisesInKg.map((ex) => {
-		const measure = workoutRunes.measureOf(ex.name).measure;
-		const cardio = isCardioMeasure(measure);
-		return ex.sets.map((_set, idx) => {
-			// Ticks and which boxes were typed are for the workout screen only: the set schema is strict
-			const { completed, chosen, suggested, hintBase, timeSeconds, distance, ...set } = _set;
-			if (set.skipped) [set.reps, set.load, set.RIR] = [0, 0, 0];
-			if (cardio && !set.skipped) {
-				set.reps = 0;
-				set.RIR = 0;
-				if (!isLevelUnit(ex.weightUnit)) set.load = 0;
-			}
-			// A skipped cardio set keeps no numbers, like a skipped lift; an interval never has mini-sets
-			if (cardio) set.miniSets = [];
-			const cardioFields = cardio && !set.skipped ? { timeSeconds, distanceMeters: distance ?? null } : {};
-			if (cardio && !set.skipped) {
-				if (timeSeconds === undefined) throw new Error('Time is undefined');
-				if (measure === 'DistanceTime' && distance === undefined) throw new Error('Distance is undefined');
-			}
-			return { ...set, ...cardioFields, setIndex: idx };
-		});
-	});
-	const workoutExercisesMiniSets = workoutExercisesSets.map((sets) => sets.map((set) => set.miniSets));
 
 	if (typeof workoutRunes.workoutData?.userBodyweight !== 'number') {
 		toast.error('Invalid user bodyweight at start page');
@@ -71,44 +41,9 @@ export function buildWorkoutSaveData(): WorkoutSaveData | undefined {
 			note: workoutRunes.workoutData.note ?? undefined,
 			countsForProgression: workoutRunes.workoutData.countsForProgression ?? true
 		},
-		workoutExercises: exercisesInKg.map((ex, idx) => {
-			const { sets, ...exercise } = ex;
-			return { ...exercise, exerciseIndex: idx };
-		}),
-		workoutExercisesSets: workoutExercisesSets.map((sets) =>
-			sets.map((set) => {
-				const { miniSets, ...rest } = set;
-				if (rest.reps === undefined || rest.load === undefined || rest.RIR === undefined) {
-					throw new Error('Rep, Load, or RIR is undefined');
-				}
-				return {
-					...rest,
-					reps: rest.reps as number,
-					load: rest.load as number,
-					RIR: rest.RIR as number
-				};
-			})
-		),
-		workoutExercisesMiniSets: workoutExercisesMiniSets.map((sets, exerciseIndex) =>
-			sets.map((miniSets, setIndex) =>
-				miniSets.map((_miniSet, miniSetIndex) => {
-					const exercises = exercisesInKg as WorkoutExerciseInProgress[];
-					const { completed, chosen, suggested, ...miniSet } = _miniSet;
-					if (exercises[exerciseIndex].sets[setIndex].skipped) [miniSet.reps, miniSet.load, miniSet.RIR] = [0, 0, 0];
-
-					if (miniSet.reps === undefined || miniSet.load === undefined || miniSet.RIR === undefined) {
-						throw new Error('Rep, Load, or RIR is undefined');
-					}
-					return {
-						...miniSet,
-						reps: miniSet.reps as number,
-						load: miniSet.load as number,
-						RIR: miniSet.RIR as number,
-						miniSetIndex
-					};
-				})
-			)
-		)
+		workoutExercises: projected.map((p) => p.exercise),
+		workoutExercisesSets: projected.map((p) => p.sets),
+		workoutExercisesMiniSets: projected.map((p) => p.miniSets)
 	};
 }
 

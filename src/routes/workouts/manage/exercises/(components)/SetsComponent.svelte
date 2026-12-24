@@ -48,11 +48,12 @@
 
 	type PropsType = {
 		exercise: WorkoutExerciseInProgress;
+		exerciseIdx?: number;
 		/** Reps only: no load to enter (it's 0) */
 		repsOnly?: boolean;
 	};
 	type WorkoutExerciseSet = WorkoutExerciseInProgress['sets'][number];
-	let { exercise = $bindable(), repsOnly = false }: PropsType = $props();
+	let { exercise = $bindable(), exerciseIdx, repsOnly = false }: PropsType = $props();
 
 	// Sets someone tried to tick with a box still empty. The notes and outlines are worked out from these
 	// sets as they are now, so they follow a set when others are added or removed, and go once it's filled
@@ -781,7 +782,10 @@
 	<span></span>
 	<span></span>
 	{#each exercise.sets as set, idx}
-		{@const setMedals = !editing && set.completed && !set.skipped ? liveRecords.setMedalsFor(exercise.name, idx) : []}
+		{@const setMedals =
+			!editing && exerciseIdx !== undefined && set.completed && !set.skipped
+				? liveRecords.setMedalsFor(exerciseIdx, idx)
+				: []}
 		<form
 			class="contents"
 			novalidate
@@ -959,7 +963,7 @@
 			<!-- Less often needed than the tick, so after it. A ticked set is done: its space stays, the button doesn't
 			     (or holds the crisp 26px medal when this set holds a live record). Red once tapped: tap again to remove -->
 			{#if setMedals.length > 0}
-				{@const distUnit = liveRecords.distanceUnitFor(exercise.name)}
+				{@const distUnit = liveRecords.distanceUnitFor(exerciseIdx ?? 0)}
 				{@const medalText = setMedals
 					.map((item) => formatPersonalRecordItem(item, liveRecords.homeWeightUnit, distUnit, true).valueText)
 					.join(' · ')}
