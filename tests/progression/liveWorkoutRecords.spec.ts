@@ -9,7 +9,8 @@ import {
 	type PersonalRecordWorkout
 } from '../../src/lib/utils/personalRecords';
 import { evaluateDraftRecordViews, type ResolvedServerExercise } from '../../src/lib/utils/liveWorkoutRecords';
-import { projectExerciseForSave } from '../../src/lib/utils/workoutSaveProjection';
+import { estimatedOneRepMax } from '../../src/lib/utils/oneRepMax';
+import { hasInvalidTickedDraftSet, projectExerciseForSave } from '../../src/lib/utils/workoutSaveProjection';
 import {
 	PERSONAL_RECORDS_CACHE_VERSION,
 	readPersonalRecordsCache,
@@ -1010,4 +1011,109 @@ test('projectExerciseForSave rejects fractional and out-of-range INT4 reps/RIR i
 	expect(() => projectExerciseForSave(withOverflowMiniRir, { measure: 'Reps', distanceUnit: null }, 0, 'save')).toThrow(
 		/Bench, set 1 mini-set 1: RIR must be a whole number/
 	);
+});
+
+test('non-finite 1RM estimates return null and never award Infinity PRs', () => {
+	expect(estimatedOneRepMax(100, 2_147_483_647, 0)).toBeNull();
+	expect(estimatedOneRepMax(100, 50_000, 0)).toBeNull();
+
+	const prior = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(100, 5, 1)] }
+	]);
+	const res = evaluateDraftRecordViews({
+		clientId: 'draft-int4max',
+		startedAt: new Date(Date.UTC(2026, 11, 3, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [
+				{ reps: 2_147_483_647, load: 100, RIR: 0, skipped: false, completed: true, miniSets: [] },
+				{ reps: 2_147_483_647, load: 100, RIR: 0, skipped: false, completed: true, miniSets: [] }
+			])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: new Map([['Bench', makeResolved()]]),
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: WINDOW.to,
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardCutoffCovered: true
+	});
+
+	const allTypes = res.summaryEntries.flatMap((e) => e.items.map((i) => i.item));
+	expect(allTypes.find((i) => i.type === '1rm')).toBeUndefined();
+	for (const item of allTypes) {
+		const fmt = formatPersonalRecordItem(item, 'KG', 'KM', true);
+		expect(fmt.valueText).not.toContain('Infinity');
+		expect(fmt.valueText).not.toContain('∞');
+	}
+});
+
+test('mixed valid PR + invalid ticked draft set or mini-set suppresses all live and Finish record claims', () => {
+	const prior = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(100, 5, 1)] }
+	]);
+	const measureOf = () => ({ measure: 'Reps' as const, distanceUnit: null });
+
+	const runEval = (sets: WorkoutExerciseInProgress['sets']) =>
+		evaluateDraftRecordViews({
+			clientId: 'draft-mixed',
+			startedAt: new Date(Date.UTC(2026, 11, 3, 10, 0)),
+			userBodyweightKg: 80,
+			exercises: [makeDraftExercise('Bench', sets)],
+			measureOf,
+			resolvedByName: new Map([['Bench', makeResolved()]]),
+			homeWeightUnit: 'KG',
+			assistanceWeightSetIds: new Set(),
+			profileInitialBests: new Map(),
+			dashboardInitialBests: new Map(),
+			recentWorkouts: [prior],
+			timeZone: 'UTC',
+			serverNow: WINDOW.to,
+			clientWorkoutSaved: false,
+			dashboardWindow: WINDOW,
+			dashboardCutoffCovered: true
+		});
+
+	// Valid PR + invalid ticked normal set (INT4 overflow) -> 0 claims
+	const badNormalSets: WorkoutExerciseInProgress['sets'] = [
+		{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] },
+		{ reps: 2_147_483_648, load: 100, RIR: 1, skipped: false, completed: true, miniSets: [] }
+	];
+	expect(hasInvalidTickedDraftSet([makeDraftExercise('Bench', badNormalSets)], measureOf)).toBe(true);
+	const badNormalRes = runEval(badNormalSets);
+	expect(badNormalRes.liveByExerciseIndex.size).toBe(0);
+	expect(badNormalRes.summaryEntries).toHaveLength(0);
+	expect(badNormalRes.totalMedalCount).toBe(0);
+
+	// Valid PR + invalid ticked drop mini-set (fractional reps) -> 0 claims
+	const badMiniSets: WorkoutExerciseInProgress['sets'] = [
+		{
+			reps: 5,
+			load: 110,
+			RIR: 1,
+			skipped: false,
+			completed: true,
+			miniSets: [{ reps: 5.5, load: 80, RIR: 0, completed: true }]
+		}
+	];
+	expect(hasInvalidTickedDraftSet([makeDraftExercise('Bench', badMiniSets)], measureOf)).toBe(true);
+	const badMiniRes = runEval(badMiniSets);
+	expect(badMiniRes.liveByExerciseIndex.size).toBe(0);
+	expect(badMiniRes.summaryEntries).toHaveLength(0);
+	expect(badMiniRes.totalMedalCount).toBe(0);
+
+	// Valid PR + unticked empty set -> still awards PR normally
+	const validWithUnticked: WorkoutExerciseInProgress['sets'] = [
+		{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] },
+		{ reps: undefined, load: undefined, RIR: undefined, skipped: false, completed: false, miniSets: [] }
+	];
+	expect(hasInvalidTickedDraftSet([makeDraftExercise('Bench', validWithUnticked)], measureOf)).toBe(false);
+	const validRes = runEval(validWithUnticked);
+	expect(validRes.liveByExerciseIndex.size).toBe(1);
+	expect(validRes.totalMedalCount).toBeGreaterThan(0);
 });

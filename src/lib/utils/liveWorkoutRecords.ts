@@ -17,7 +17,11 @@ import {
 	type PersonalRecordWorkoutExercise
 } from './personalRecords';
 import type { DistanceUnit, ExerciseMeasure, WeightUnit } from './prismaEnums';
-import { projectExerciseForSave, type DraftExerciseMeasureInfo } from './workoutSaveProjection';
+import {
+	hasInvalidTickedDraftSet,
+	projectExerciseForSave,
+	type DraftExerciseMeasureInfo
+} from './workoutSaveProjection';
 import type { WorkoutExerciseInProgress } from './workoutUtils';
 
 /** Server-resolved identity & display settings for an exercise name (exact match, matching Save) */
@@ -225,6 +229,18 @@ export function evaluateDraftRecordViews(input: EvaluateDraftRecordViewsInput): 
 	if (input.clientWorkoutSaved) {
 		return {
 			alreadySaved: true,
+			liveByExerciseIndex: new Map(),
+			summaryEntries: [],
+			totalMedalCount: 0,
+			suppressedLiveKeys: new Set(),
+			measureMismatchIndices: [],
+			distanceUnitByExerciseIndex
+		};
+	}
+
+	if (hasInvalidTickedDraftSet(input.exercises, input.measureOf)) {
+		return {
+			alreadySaved: false,
 			liveByExerciseIndex: new Map(),
 			summaryEntries: [],
 			totalMedalCount: 0,

@@ -41,7 +41,6 @@ export type LiveRecordStatus = 'idle' | 'loading' | 'confirmed' | 'unavailable';
 export type OutboxBlockerState = 'none' | 'waiting' | 'needsAction';
 
 export type ActiveRecordAlert = {
-	exerciseIndex: number;
 	exerciseName: string;
 	leadType: PersonalRecordType;
 	extraCount: number;
@@ -51,7 +50,6 @@ export type ActiveRecordAlert = {
 };
 
 type AnnouncementPart = {
-	exerciseIndex: number;
 	exerciseName: string;
 	type: PersonalRecordType;
 	valueText: string;
@@ -191,9 +189,9 @@ function createLiveRecords() {
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	const autoRetryUsedForKey = new Set<string>();
 
-	// Transient alert pills keyed by draft exercise index; auto-dismissed after ALERT_DURATION_MS
-	const activeAlerts = new SvelteMap<number, ActiveRecordAlert>();
-	const alertTimers = new Map<number, ReturnType<typeof setTimeout>>();
+	// Transient alert pills keyed by unique draft exercise name; auto-dismissed after ALERT_DURATION_MS
+	const activeAlerts = new SvelteMap<string, ActiveRecordAlert>();
+	const alertTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	let politeAnnouncement = $state('');
 	let activeAnnouncementParts: AnnouncementPart[] = [];
 
@@ -293,13 +291,12 @@ function createLiveRecords() {
 		return `id:__unsaved__:${ex.name}`;
 	}
 
-	function scheduleAlertPill(exerciseIndex: number, exerciseName: string, items: PersonalRecordItem[]) {
+	function scheduleAlertPill(exerciseName: string, items: PersonalRecordItem[]) {
 		const types = items.map((item) => item.type);
-		const prevTimer = alertTimers.get(exerciseIndex);
+		const prevTimer = alertTimers.get(exerciseName);
 		if (prevTimer) clearTimeout(prevTimer);
 
-		activeAlerts.set(exerciseIndex, {
-			exerciseIndex,
+		activeAlerts.set(exerciseName, {
 			exerciseName,
 			leadType: types[0],
 			extraCount: types.length - 1,
@@ -309,32 +306,41 @@ function createLiveRecords() {
 		});
 
 		const timer = setTimeout(() => {
-			activeAlerts.delete(exerciseIndex);
-			alertTimers.delete(exerciseIndex);
+			activeAlerts.delete(exerciseName);
+			alertTimers.delete(exerciseName);
 		}, ALERT_DURATION_MS);
-		alertTimers.set(exerciseIndex, timer);
+		alertTimers.set(exerciseName, timer);
 	}
 
-	function reconcileAlertsAndLiveRegion(liveMap: Map<number, LiveExerciseMedalBucket>) {
-		// Retire or narrow any active pill whose types are no longer confirmed
-		for (const [exerciseIndex, alert] of [...activeAlerts.entries()]) {
-			const bucket = liveMap.get(exerciseIndex);
+	function reconcileAlertsAndLiveRegion(
+		liveMap: Map<number, LiveExerciseMedalBucket>,
+		exercises: readonly { name: string }[]
+	) {
+		const confirmedByName = new Map<string, LiveExerciseMedalBucket>();
+		for (const [idx, bucket] of liveMap.entries()) {
+			const ex = exercises[idx];
+			if (ex) confirmedByName.set(ex.name, bucket);
+		}
+
+		// Retire or narrow any active pill whose exercise was removed or whose types are no longer confirmed
+		for (const [exerciseName, alert] of [...activeAlerts.entries()]) {
+			const bucket = confirmedByName.get(exerciseName);
 			if (!bucket) {
-				const timer = alertTimers.get(exerciseIndex);
+				const timer = alertTimers.get(exerciseName);
 				if (timer) clearTimeout(timer);
-				alertTimers.delete(exerciseIndex);
-				activeAlerts.delete(exerciseIndex);
+				alertTimers.delete(exerciseName);
+				activeAlerts.delete(exerciseName);
 				continue;
 			}
 			const confirmedTypes = new Set(bucket.allItems.map((item) => item.type));
 			const remaining = alert.types.filter((t) => confirmedTypes.has(t));
 			if (remaining.length === 0) {
-				const timer = alertTimers.get(exerciseIndex);
+				const timer = alertTimers.get(exerciseName);
 				if (timer) clearTimeout(timer);
-				alertTimers.delete(exerciseIndex);
-				activeAlerts.delete(exerciseIndex);
+				alertTimers.delete(exerciseName);
+				activeAlerts.delete(exerciseName);
 			} else if (remaining.length !== alert.types.length) {
-				activeAlerts.set(exerciseIndex, {
+				activeAlerts.set(exerciseName, {
 					...alert,
 					leadType: remaining[0],
 					extraCount: remaining.length - 1,
@@ -344,10 +350,10 @@ function createLiveRecords() {
 			}
 		}
 
-		// Filter or clear politeAnnouncement when any previously announced type is no longer confirmed
+		// Filter or clear politeAnnouncement when any previously announced exercise or type is no longer confirmed
 		if (activeAnnouncementParts.length > 0) {
 			const filtered = activeAnnouncementParts.filter((part) => {
-				const bucket = liveMap.get(part.exerciseIndex);
+				const bucket = confirmedByName.get(part.exerciseName);
 				return bucket !== undefined && bucket.allItems.some((item) => item.type === part.type);
 			});
 			if (filtered.length !== activeAnnouncementParts.length) {
@@ -531,6 +537,7 @@ function createLiveRecords() {
 			}
 
 			if (uniqueNames.length === 0) {
+				clearAlerts();
 				status = 'idle';
 				return;
 			}
@@ -557,7 +564,7 @@ function createLiveRecords() {
 			}
 
 			// Reconcile existing pills & polite live region against currently confirmed records
-			reconcileAlertsAndLiveRegion(evalResult.liveByExerciseIndex);
+			reconcileAlertsAndLiveRegion(evalResult.liveByExerciseIndex, exercises);
 
 			// Collect ALL newly qualifying exercise alerts in this single sync pass so simultaneous
 			// records combine into one polite announcement without overwriting each other.
@@ -571,7 +578,6 @@ function createLiveRecords() {
 						: [];
 				const announcedSet = new Set(announcedForThisWorkout);
 				const newlyTriggered: {
-					exerciseIndex: number;
 					exerciseName: string;
 					freshItems: PersonalRecordItem[];
 					distanceUnit: DistanceUnit;
@@ -592,7 +598,6 @@ function createLiveRecords() {
 						addedAnyKey = true;
 					}
 					newlyTriggered.push({
-						exerciseIndex: draftIdx,
 						exerciseName: ex.name,
 						freshItems,
 						distanceUnit: bucket.distanceUnit
@@ -602,10 +607,9 @@ function createLiveRecords() {
 				if (newlyTriggered.length > 0) {
 					const newParts: AnnouncementPart[] = [];
 					for (const trig of newlyTriggered) {
-						scheduleAlertPill(trig.exerciseIndex, trig.exerciseName, trig.freshItems);
+						scheduleAlertPill(trig.exerciseName, trig.freshItems);
 						for (const item of trig.freshItems) {
 							newParts.push({
-								exerciseIndex: trig.exerciseIndex,
 								exerciseName: trig.exerciseName,
 								type: item.type,
 								valueText: formatPersonalRecordItem(item, curSnap.homeWeightUnit, trig.distanceUnit, true).valueText
@@ -653,6 +657,10 @@ function createLiveRecords() {
 		retry: () => forceRevalidate(true),
 		revalidate: () => forceRevalidate(true),
 		revalidateForFinish: () => forceRevalidate(true),
+		invalidateForSubmit: () => {
+			invalidateInMemory(false);
+			status = 'idle';
+		},
 		handleOnline,
 		handleFocus,
 		handleVisibilityChange,
@@ -694,7 +702,9 @@ function createLiveRecords() {
 			return evaluation.liveByExerciseIndex.get(exerciseIdx)?.sessionMedals ?? [];
 		},
 		alertFor(exerciseIdx: number): ActiveRecordAlert | null {
-			const alert = activeAlerts.get(exerciseIdx);
+			const ex = workoutRunes.workoutExercises?.[exerciseIdx];
+			if (!ex) return null;
+			const alert = activeAlerts.get(ex.name);
 			if (!alert || !evaluation.liveByExerciseIndex.has(exerciseIdx)) return null;
 			return alert;
 		}

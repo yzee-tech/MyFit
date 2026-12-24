@@ -196,7 +196,7 @@ export function localDateKey(date: Date): string {
 const EPSILON = 1e-6;
 
 function beats(next: number, prev: number): boolean {
-	return next > prev + EPSILON;
+	return Number.isFinite(next) && next > prev + EPSILON;
 }
 
 /** Highest threshold in [10, 25, 50, 100, 150..500 by 50, 600+ by 100] crossed when moving from `before` to `after` */
@@ -621,7 +621,7 @@ function evaluateExerciseMetrics(
 		let maxMeters = 0;
 		let setIndex = -1;
 		for (const { set, setIndex: idx } of doneSets) {
-			if (set.distanceMeters != null && set.distanceMeters > 0) {
+			if (set.distanceMeters != null && Number.isFinite(set.distanceMeters) && set.distanceMeters > 0) {
 				if (setIndex === -1 || beats(set.distanceMeters, maxMeters)) {
 					maxMeters = set.distanceMeters;
 					setIndex = idx;
@@ -634,7 +634,7 @@ function evaluateExerciseMetrics(
 		let maxSeconds = 0;
 		let setIndex = -1;
 		for (const { set, setIndex: idx } of doneSets) {
-			if (set.timeSeconds != null && set.timeSeconds > 0) {
+			if (set.timeSeconds != null && Number.isFinite(set.timeSeconds) && set.timeSeconds > 0) {
 				if (setIndex === -1 || beats(set.timeSeconds, maxSeconds)) {
 					maxSeconds = set.timeSeconds;
 					setIndex = idx;
@@ -649,16 +649,19 @@ function evaluateExerciseMetrics(
 	for (const { set } of doneSets) {
 		sessionReps += set.reps + set.miniSets.reduce((sum, mini) => sum + mini.reps, 0);
 	}
+	const finiteSessionReps = Number.isFinite(sessionReps) && sessionReps > 0 ? sessionReps : null;
 
 	const repsOnly = ex.exercise?.repsOnly ?? false;
 	const levels = isLevelUnit(ex.weightUnit);
 	const assisted = isAssistedWorkoutExercise(ex, assistanceIds);
 
 	if (repsOnly || levels || assisted) {
-		return {
-			kind: 'repsOnlyStrength',
-			sessionReps
-		};
+		return finiteSessionReps !== null
+			? {
+					kind: 'repsOnlyStrength',
+					sessionReps: finiteSessionReps
+				}
+			: null;
 	}
 
 	const share = (ex.bodyweightFraction ?? 0) * userBodyweight;
@@ -681,15 +684,24 @@ function evaluateExerciseMetrics(
 
 	for (const { set, setIndex: idx } of doneSets) {
 		const estimateKg = estimatedOneRepMax(set.load, set.reps, set.RIR, share);
-		if (estimateKg !== null && (bestOneRm === null || beats(estimateKg, bestOneRm.estimateKg))) {
+		if (
+			estimateKg !== null &&
+			Number.isFinite(estimateKg) &&
+			(bestOneRm === null || beats(estimateKg, bestOneRm.estimateKg))
+		) {
 			bestOneRm = { estimateKg, loadKg: set.load, reps: set.reps, RIR: set.RIR, setIndex: idx };
 		}
-		if (set.reps >= 1 && set.load > 0 && (maxLoadSetIndex === null || beats(set.load, maxLoadKg))) {
+		if (
+			set.reps >= 1 &&
+			Number.isFinite(set.load) &&
+			set.load > 0 &&
+			(maxLoadSetIndex === null || beats(set.load, maxLoadKg))
+		) {
 			maxLoadKg = set.load;
 			maxLoadSetIndex = idx;
 		}
 		const vol = getSetVolume(set, userBodyweight, ex.bodyweightFraction);
-		if (vol > 0 && (bestSetVol === null || beats(vol, bestSetVol.volumeKg))) {
+		if (Number.isFinite(vol) && vol > 0 && (bestSetVol === null || beats(vol, bestSetVol.volumeKg))) {
 			bestSetVol = {
 				volumeKg: vol,
 				loadKg: set.load,
@@ -708,8 +720,8 @@ function evaluateExerciseMetrics(
 		maxLoadKg: maxLoadKg > 0 ? maxLoadKg : null,
 		maxLoadSetIndex,
 		bestSetVol,
-		sessionVolumeKg: sessionVolumeKg > 0 ? sessionVolumeKg : null,
-		sessionReps: sessionReps > 0 ? sessionReps : null,
+		sessionVolumeKg: Number.isFinite(sessionVolumeKg) && sessionVolumeKg > 0 ? sessionVolumeKg : null,
+		sessionReps: finiteSessionReps,
 		bodyweightFraction: ex.bodyweightFraction
 	};
 }

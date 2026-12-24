@@ -30,9 +30,14 @@
 	let { data } = $props();
 
 	let editing = $derived(workoutRunes.editingWorkoutId !== null);
+	let savingWorkout = $state(false);
 	let recordsPeekOpen = $state(false);
-	let recordEntries = $derived(!editing && liveRecords.status === 'confirmed' ? liveRecords.summaryEntries : []);
-	let totalNewRecords = $derived(!editing && liveRecords.status === 'confirmed' ? liveRecords.totalMedalCount : 0);
+	let recordEntries = $derived(
+		!editing && !savingWorkout && liveRecords.status === 'confirmed' ? liveRecords.summaryEntries : []
+	);
+	let totalNewRecords = $derived(
+		!editing && !savingWorkout && liveRecords.status === 'confirmed' ? liveRecords.totalMedalCount : 0
+	);
 	let outboxBlockerState = $derived(!editing ? liveRecords.outboxBlockerState : 'none');
 	let blockedNamesText = $derived(liveRecords.blockedExerciseNames.join(', '));
 	let anyProfileOnly = $derived(recordEntries.some((e) => e.items.some((i) => i.onProfile && !i.onDashboard)));
@@ -47,7 +52,6 @@
 	const shouldShowQuote =
 		data.userSettings.motivationalQuotesEnabled && data.userSettings.quotesDisplayModes.includes('POST_WORKOUT');
 
-	let savingWorkout = $state(false);
 	// Save was refused for a time too far ahead: the server's words (which time), with the date and time to fix here
 	let timesToFix: string | null = $state(null);
 	// The times that refusal was for: once the start or end changes, it is the last save's error, not this draft's
@@ -129,8 +133,6 @@
 		} catch (error) {
 			if (error instanceof Error) {
 				toast.error('Failed to preprocess set data', { description: error.message });
-				navigator.clipboard.writeText(JSON.stringify(workoutRunes.workoutExercises));
-				console.log(workoutRunes.workoutExercises);
 			}
 		}
 
@@ -138,6 +140,9 @@
 			savingWorkout = false;
 			return;
 		}
+
+		recordsPeekOpen = false;
+		if (!editing) liveRecords.invalidateForSubmit();
 
 		// A workout is a record of what was done: it never changes its routine (My routines does)
 		await submitWorkout(createData);
@@ -236,6 +241,7 @@
 					? error.message
 					: "Couldn't save the workout, check your connection and try again"
 			);
+			if (!editing) liveRecords.revalidateForFinish();
 		}
 		savingWorkout = false;
 	}
@@ -343,7 +349,7 @@
 			>
 				<RecordMedalIcon class="h-5 w-5 shrink-0" variant="star" />
 				<span class="mr-auto font-medium">
-					{totalNewRecords} new {totalNewRecords === 1 ? 'record' : 'records'} in this workout
+					{totalNewRecords} potential new {totalNewRecords === 1 ? 'record' : 'records'}
 				</span>
 				<span class="flex items-center gap-0.5 text-xs font-medium text-muted-foreground">
 					{recordsPeekOpen ? 'Hide' : 'Show'}

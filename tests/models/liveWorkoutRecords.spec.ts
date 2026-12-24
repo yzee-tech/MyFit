@@ -432,7 +432,7 @@ test('unticked set & unticked mini-set ignored, Finish compact+peek summary, unc
 
 	const summary = page.getByTestId('finish-records-summary');
 	await expect(summary).toBeVisible();
-	await expect(summary).toContainText('new records in this workout');
+	await expect(summary).toContainText('potential new records');
 	await expect(page.getByTestId('finish-records-list')).toHaveCount(0);
 	await page.getByTestId('finish-records-toggle').click();
 	const list = page.getByTestId('finish-records-list');
@@ -1031,4 +1031,202 @@ test('fractional and INT4-overflow reps/RIR cannot tick, identify the field, adv
 	expect(outbox).toEqual([]);
 	const savedCount = await prisma.workout.count({ where: { userId: userData.userId } });
 	expect(savedCount).toBe(1);
+});
+
+test('deleting or reordering a draft exercise never transfers its alert pill or replays announcements', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [
+		{ name: 'Alpha press', targetMuscleGroup: 'Chest' },
+		{ name: 'Beta row', targetMuscleGroup: 'Lats' }
+	]);
+	const alpha = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Alpha press' } });
+	const beta = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Beta row' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: alpha.id, name: alpha.name, sets: [{ reps: 5, load: 100, RIR: 1 }] },
+		{ exerciseId: beta.id, name: beta.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Alpha press', 'Beta row']));
+
+	// Tick Beta row at 80×10 (wins Set Volume/Session Volume/Session Reps, NOT 1RM) so index 0 stays in liveByExerciseIndex after delete
+	await page.locator('[id="Beta\\ row-set-1-load"]').fill('80');
+	await page.locator('[id="Beta\\ row-set-1-reps"]').fill('10');
+	await page.locator('[id="Beta\\ row-set-1-RIR"]').fill('1');
+	await page.getByTestId('Beta row-set-1-action').click();
+	await expect(page.getByTestId('Beta row-pr-alert')).toBeVisible();
+	await expect(page.getByTestId('Beta row-pr-alert')).not.toContainText('1RM');
+
+	// Tick Alpha press at 150×8 -> gets active PR pill (leading with 1RM) and aria-live announcement
+	await page.locator('[id="Alpha\\ press-set-1-load"]').fill('150');
+	await page.locator('[id="Alpha\\ press-set-1-reps"]').fill('8');
+	await page.locator('[id="Alpha\\ press-set-1-RIR"]').fill('1');
+	await page.getByTestId('Alpha press-set-1-action').click();
+	await expect(page.getByTestId('Alpha press-pr-alert')).toBeVisible();
+	await expect(page.getByTestId('Alpha press-pr-alert')).toContainText('1RM');
+	await expect(page.getByTestId('pr-live-region')).toContainText('Alpha press');
+
+	// Delete Alpha press -> Beta row (now index 0) must NOT inherit Alpha's 1RM pill, and aria-live clears Alpha
+	await page.getByTestId('Alpha press-menu-button').click();
+	await page.getByRole('menuitem', { name: 'Delete' }).click();
+	await expect(page.getByTestId('Alpha press-pr-alert')).toHaveCount(0);
+	if ((await page.getByTestId('Beta row-pr-alert').count()) > 0) {
+		await expect(page.getByTestId('Beta row-pr-alert')).not.toContainText('1RM');
+	}
+	await expect(page.getByTestId('pr-live-region')).not.toContainText('Alpha press');
+
+	// Reorder persistence check: add Alpha back at 150×8 (already announced) and swap order on reload -> no replay
+	await quickAdd(page, ['Alpha press']);
+	await page.locator('[id="Alpha\\ press-set-1-load"]').fill('150');
+	await page.locator('[id="Alpha\\ press-set-1-reps"]').fill('8');
+	await page.locator('[id="Alpha\\ press-set-1-RIR"]').fill('1');
+	await page.getByTestId('Alpha press-set-1-action').click();
+	await expect(page.getByTestId('Alpha press-pr-alert')).toHaveCount(0);
+	await expect(page.getByTestId('pr-live-region')).not.toContainText('Alpha press');
+
+	await page.evaluate(() => {
+		const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+		if (Array.isArray(raw?.workoutExercises) && raw.workoutExercises.length === 2) {
+			raw.workoutExercises = [raw.workoutExercises[1], raw.workoutExercises[0]];
+			localStorage.setItem('workoutRunes', JSON.stringify(raw));
+		}
+	});
+	await waitForRecordBests(page, () => page.reload());
+	await expect(page.getByTestId('Alpha press-pr-alert')).toHaveCount(0);
+	await expect(page.getByTestId('Beta row-pr-alert')).toHaveCount(0);
+	await expect(page.getByTestId('pr-live-region')).toHaveText('');
+});
+
+test('mixed valid PR + invalid ticked draft hides Finish claims and preprocess failure never overwrites clipboard', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [{ name: 'Mixed lift', targetMuscleGroup: 'Chest' }]);
+	const lift = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Mixed lift' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: lift.id, name: lift.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Mixed lift']));
+
+	// Tick valid PR set 1 (110×5)
+	await page.locator('[id="Mixed\\ lift-set-1-load"]').fill('110');
+	await page.locator('[id="Mixed\\ lift-set-1-reps"]').fill('5');
+	await page.locator('[id="Mixed\\ lift-set-1-RIR"]').fill('1');
+	await page.getByTestId('Mixed lift-set-1-action').click();
+	await expect(page.getByTestId('Mixed lift-set-1-medal')).toBeVisible();
+
+	// Inject a second already-ticked invalid set (fractional mini-set reps 5.5) into localStorage
+	await page.evaluate(() => {
+		const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+		raw.workoutExercises[0].sets.push({
+			reps: 5,
+			load: 100,
+			RIR: 1,
+			skipped: false,
+			completed: true,
+			miniSets: [{ reps: 5.5, load: 80, RIR: 0, completed: true }]
+		});
+		localStorage.setItem('workoutRunes', JSON.stringify(raw));
+	});
+
+	await waitForRecordBests(page, () => page.goto('/workouts/manage/overview'));
+	await expect(page.getByTestId('finish-records-summary')).toHaveCount(0);
+
+	// Spy on navigator.clipboard.writeText to guarantee Save preprocess failure never touches the clipboard
+	await page.evaluate(() => {
+		(window as unknown as { __clipboardWrites: number }).__clipboardWrites = 0;
+		const spy = async () => {
+			(window as unknown as { __clipboardWrites: number }).__clipboardWrites += 1;
+		};
+		try {
+			Object.defineProperty(navigator, 'clipboard', {
+				value: { writeText: spy, readText: async () => 'sentinel' },
+				configurable: true
+			});
+		} catch {
+			if (navigator.clipboard) navigator.clipboard.writeText = spy;
+		}
+	});
+
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('Mixed lift, set 2 mini-set 1: reps must be a whole number')).toBeVisible();
+	const clipboardWrites = await page.evaluate(
+		() => (window as unknown as { __clipboardWrites: number }).__clipboardWrites
+	);
+	expect(clipboardWrites).toBe(0);
+	const outbox = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '[]'), OUTBOX_KEY);
+	expect(outbox).toEqual([]);
+	expect(await prisma.workout.count({ where: { userId: userData.userId } })).toBe(1);
+});
+
+test('Overview shows provisional copy and does not block Save or award records if exercise is renamed elsewhere', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [{ name: 'Rename lift', targetMuscleGroup: 'Chest' }]);
+	const lift = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Rename lift' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: lift.id, name: lift.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Rename lift']));
+	await page.locator('[id="Rename\\ lift-set-1-load"]').fill('110');
+	await page.locator('[id="Rename\\ lift-set-1-reps"]').fill('5');
+	await page.locator('[id="Rename\\ lift-set-1-RIR"]').fill('1');
+	await page.getByTestId('Rename lift-set-1-action').click();
+
+	await waitForRecordBests(page, () => page.goto('/workouts/manage/overview'));
+	const summary = page.getByTestId('finish-records-summary');
+	await expect(summary).toBeVisible();
+	await expect(summary).toContainText('potential new records');
+
+	// Rename the exercise in DB while staying on Overview
+	await prisma.exercise.update({ where: { id: lift.id }, data: { name: 'Rename lift v2' } });
+
+	// Save must still succeed without blocking, and neither Profile nor Dashboard awards a record
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await page.waitForURL('/workouts');
+
+	await page.goto('/profile');
+	await expect(page.getByTestId('profile-records-section')).not.toContainText('Rename lift');
+	await page.goto('/dashboard');
+	await expect(page.getByRole('main')).toBeVisible();
+	await expect(page.getByTestId('personal-records-section')).toHaveCount(0);
+	await expect(page.getByRole('main')).not.toContainText('Rename lift');
+});
+
+test('INT4-max valid reps never display Infinity or infinity symbol in live region or Finish summary', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [{ name: 'Huge reps lift', targetMuscleGroup: 'Chest' }]);
+	const lift = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Huge reps lift' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: lift.id, name: lift.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Huge reps lift']));
+	await page.locator('[id="Huge\\ reps\\ lift-set-1-load"]').fill('100');
+	await page.locator('[id="Huge\\ reps\\ lift-set-1-reps"]').fill('2147483647');
+	await page.locator('[id="Huge\\ reps\\ lift-set-1-RIR"]').fill('0');
+	await page.getByTestId('Huge reps lift-set-1-action').click();
+
+	const liveRegionText = await page.getByTestId('pr-live-region').textContent();
+	expect(liveRegionText ?? '').not.toContain('Infinity');
+	expect(liveRegionText ?? '').not.toContain('∞');
+
+	await waitForRecordBests(page, () => page.goto('/workouts/manage/overview'));
+	const summary = page.getByTestId('finish-records-summary');
+	if ((await summary.count()) > 0) {
+		await page.getByTestId('finish-records-toggle').click();
+		const listText = await page.getByTestId('finish-records-list').textContent();
+		expect(listText ?? '').not.toContain('Infinity');
+		expect(listText ?? '').not.toContain('∞');
+	}
 });

@@ -222,3 +222,56 @@ export function projectExerciseForSave(
 
 	return { exercise, sets, miniSets };
 }
+
+/**
+ * Returns true when any ticked draft set (or any mini-set inside a ticked strength set that is
+ * ticked or has entered values) would fail local Save validation. Used to suppress live and Finish
+ * record claims for unsaveable mixed drafts without blocking Save.
+ */
+export function hasInvalidTickedDraftSet(
+	exercises: readonly WorkoutExerciseInProgress[],
+	measureOf: (name: string) => DraftExerciseMeasureInfo
+): boolean {
+	for (const ex of exercises) {
+		const measureInfo = measureOf(ex.name);
+		const measure = measureInfo.measure;
+		const cardio = isCardioMeasure(measure);
+		const levels = isLevelUnit(ex.weightUnit);
+		const inCanonical = convertExerciseDistances(
+			convertExerciseLoads(ex, 'toKg'),
+			'toMeters',
+			measureInfo.distanceUnit
+		);
+
+		for (const rawSet of inCanonical.sets) {
+			if (!rawSet.completed || rawSet.skipped) continue;
+			if (cardio) {
+				if (!isValidTimeSeconds(rawSet.timeSeconds)) return true;
+				if (measure === 'DistanceTime' && !isValidDistanceMeters(rawSet.distance)) return true;
+				if (levels && (typeof rawSet.load !== 'number' || !Number.isFinite(rawSet.load))) return true;
+				continue;
+			}
+			if (
+				!isValidInt4(rawSet.reps) ||
+				!isValidInt4(rawSet.RIR) ||
+				typeof rawSet.load !== 'number' ||
+				!Number.isFinite(rawSet.load)
+			) {
+				return true;
+			}
+			for (const ms of rawSet.miniSets) {
+				if (ms.completed || ms.reps !== undefined || ms.RIR !== undefined || ms.load !== undefined) {
+					if (
+						!isValidInt4(ms.reps) ||
+						!isValidInt4(ms.RIR) ||
+						typeof ms.load !== 'number' ||
+						!Number.isFinite(ms.load)
+					) {
+						return true;
+					}
+				}
+			}
+		}
+	}
+	return false;
+}
