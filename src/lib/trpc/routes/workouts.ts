@@ -5,6 +5,7 @@ import { exerciseCopy, linkToExercise, resolveExercises } from '$lib/server/exer
 import { routineSetCount } from '$lib/utils/routineSets';
 import { isValidDistanceMeters, isValidTimeSeconds } from '$lib/utils/distanceUnits';
 import { isCardioMeasure, measureOfSets } from '$lib/utils/measure';
+import { isValidInt4 } from '$lib/utils/workoutSaveProjection';
 import {
 	comparablePerformances,
 	convertExerciseLoads,
@@ -51,6 +52,7 @@ import { userWeightSets } from '$lib/server/weightSets';
 import { z } from 'zod';
 import { blockMembershipForWorkoutInTx, lifecycleTestHooks, reconcileActiveBlock } from '$lib/server/blockLifecycle';
 import { ROUTINES_TRANSACTION_OPTIONS } from '$lib/server/blockCache';
+import { getWorkoutRecordBests } from '$lib/server/workoutRecordBests';
 
 /** What an app version too old to name its routine is told: reopening loads the current version */
 
@@ -145,26 +147,65 @@ async function assertSetsMatchMeasures(userId: string, input: z.infer<typeof cre
 		if (measure !== 'Reps' && input.workoutExercisesMiniSets[exerciseIdx]?.some((miniSets) => miniSets.length > 0)) {
 			throw new TRPCError({ code: 'BAD_REQUEST', message: `${exercise.name}: an interval has no mini-sets` });
 		}
-		for (const set of sets) {
+		sets.forEach((set, setIdx) => {
+			if (!isValidInt4(set.reps)) {
+				throw new TRPCError({
+					code: 'BAD_REQUEST',
+					message: `${exercise.name}, set ${setIdx + 1}: reps must be a whole number`
+				});
+			}
+			if (!isValidInt4(set.RIR)) {
+				throw new TRPCError({
+					code: 'BAD_REQUEST',
+					message: `${exercise.name}, set ${setIdx + 1}: RIR must be a whole number`
+				});
+			}
+			if (!Number.isFinite(set.load)) {
+				throw new TRPCError({
+					code: 'BAD_REQUEST',
+					message: `${exercise.name}, set ${setIdx + 1}: load must be a valid number`
+				});
+			}
+			const miniSets = input.workoutExercisesMiniSets[exerciseIdx]?.[setIdx] ?? [];
+			miniSets.forEach((miniSet, miniIdx) => {
+				if (!isValidInt4(miniSet.reps)) {
+					throw new TRPCError({
+						code: 'BAD_REQUEST',
+						message: `${exercise.name}, set ${setIdx + 1} mini-set ${miniIdx + 1}: reps must be a whole number`
+					});
+				}
+				if (!isValidInt4(miniSet.RIR)) {
+					throw new TRPCError({
+						code: 'BAD_REQUEST',
+						message: `${exercise.name}, set ${setIdx + 1} mini-set ${miniIdx + 1}: RIR must be a whole number`
+					});
+				}
+				if (!Number.isFinite(miniSet.load)) {
+					throw new TRPCError({
+						code: 'BAD_REQUEST',
+						message: `${exercise.name}, set ${setIdx + 1} mini-set ${miniIdx + 1}: load must be a valid number`
+					});
+				}
+			});
 			if (set.timeSeconds != null && !isValidTimeSeconds(set.timeSeconds)) {
 				throw new TRPCError({ code: 'BAD_REQUEST', message: `${exercise.name}: a set's time is out of range` });
 			}
 			if (set.distanceMeters != null && !isValidDistanceMeters(set.distanceMeters)) {
 				throw new TRPCError({ code: 'BAD_REQUEST', message: `${exercise.name}: a set's distance is out of range` });
 			}
-			if (set.skipped) continue;
+			if (set.skipped) return;
 			if (measure === 'Reps') {
 				if (set.timeSeconds != null || set.distanceMeters != null) {
 					throw new TRPCError({ code: 'BAD_REQUEST', message: `${exercise.name} is measured in reps` });
 				}
-				continue;
+				return;
 			}
 			const missingTime = set.timeSeconds == null;
 			const missingDistance = measure === 'DistanceTime' ? set.distanceMeters == null : set.distanceMeters != null;
 			if (missingTime || missingDistance) {
 				throw new TRPCError({ code: 'PRECONDITION_FAILED', message: APP_UPDATED_MESSAGE });
 			}
-		}
+		});
 	});
 }
 
@@ -1202,5 +1243,51 @@ export const workouts = t.router({
 			seenNames.add(exercise.name);
 			return true;
 		});
-	})
+	}),
+
+	/** Read-only baseline lookup for live in-workout record medals and alerts */
+	recordBests: t.procedure
+		.input(
+			z
+				.strictObject({
+					exerciseNames: z.array(z.string().trim().min(1).max(200)).max(100),
+					workoutStartedAt: z.date().or(z.string().datetime()),
+					timeZone: z.string().max(100).optional().catch(undefined),
+					clientId: z.string().cuid2().optional(),
+					dashboardFrom: z.date().or(z.string().datetime()),
+					dashboardTo: z.date().or(z.string().datetime()),
+					utcOffsetMinutes: z.number().int().min(-840).max(840).optional(),
+					days: z
+						.array(
+							z.strictObject({
+								key: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+								start: z.date().or(z.string().datetime())
+							})
+						)
+						.max(8)
+						.optional()
+				})
+				.superRefine((input, ctx) => {
+					const fromMs = new Date(input.dashboardFrom).getTime();
+					const toMs = new Date(input.dashboardTo).getTime();
+					if (Number.isNaN(fromMs) || Number.isNaN(toMs) || !(fromMs < toMs)) {
+						ctx.addIssue({ code: 'custom', message: 'dashboardFrom must be before dashboardTo' });
+					} else if (toMs - fromMs > 8 * 24 * 60 * 60 * 1000) {
+						ctx.addIssue({ code: 'custom', message: 'At most a week' });
+					}
+				})
+		)
+		.query(({ ctx, input }) =>
+			getWorkoutRecordBests({
+				userId: ctx.userId,
+				exerciseNames: input.exerciseNames,
+				workoutStartedAt: new Date(input.workoutStartedAt),
+				timeZone: input.timeZone,
+				clientId: input.clientId,
+				dashboardFrom: new Date(input.dashboardFrom),
+				dashboardTo: new Date(input.dashboardTo),
+				utcOffsetMinutes: input.utcOffsetMinutes,
+				days: input.days?.map((day) => ({ key: day.key, start: new Date(day.start) }))
+			})
+		)
 });

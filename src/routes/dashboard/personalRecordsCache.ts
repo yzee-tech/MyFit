@@ -7,8 +7,8 @@
 import { localDateKey, type PersonalRecordRow, type PersonalRecordsResult } from '$lib/utils/personalRecords';
 import type { WeightUnit } from '$lib/utils/prismaEnums';
 
-/** Bump when the saved shape changes: a save with another version is ignored and replaced on the next answer */
-export const PERSONAL_RECORDS_CACHE_VERSION = 1;
+/** Bump when the saved shape or rules change: a save with another version is ignored and replaced on the next answer */
+export const PERSONAL_RECORDS_CACHE_VERSION = 2;
 
 export type SavedPersonalRecords = {
 	version: number;

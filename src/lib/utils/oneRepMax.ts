@@ -15,7 +15,8 @@ export const BERGER_REPS_RATE = 131 / 5000;
 export function estimatedOneRepMax(loadKg: number, reps: number, RIR = 0, bodyweightShareKg = 0): number | null {
 	const total = loadKg + bodyweightShareKg;
 	if (total <= 0 || reps < 1) return null;
-	return total * Math.exp(BERGER_REPS_RATE * (reps + RIR - 1));
+	const estimate = total * Math.exp(BERGER_REPS_RATE * (reps + RIR - 1));
+	return Number.isFinite(estimate) ? estimate : null;
 }
 
 type EstimateSet = { reps: number; load: number; RIR: number; skipped?: boolean };

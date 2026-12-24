@@ -21,6 +21,14 @@ import type { Prisma } from '@prisma/client';
 import { createId } from '@paralleldrive/cuid2';
 import type { FullWorkoutWithMesoData } from '../[workoutId]/+page.server';
 
+/** Once-announced live record keys persisted per live workout (baselines are never persisted) */
+export type LiveRecordAnnounced = {
+	userId: string;
+	clientId: string;
+	/** Keys `${exerciseKey}\u0000${recordType}` already announced once in this workout */
+	keys: string[];
+};
+
 /** Where a saved workout that couldn't be opened is kept */
 const WORKOUT_BACKUP_KEY = 'workoutRunes:backup';
 
@@ -67,6 +75,8 @@ function createWorkoutRunes() {
 	let lastActivityAt: string | null = $state(null);
 	/** A past workout being edited, as loaded: leaving the edit asks to save only if it changed */
 	let editSnapshot: string | null = $state(null);
+	/** Once-announced live PR keys for this in-progress workout (baselines are never stored in localStorage) */
+	let liveRecordAnnounced: LiveRecordAnnounced | null = $state(null);
 
 	let editingExerciseIndex: number | undefined = $state();
 	let editingExercise: RoutineExerciseTemplate | undefined = $state();
@@ -102,6 +112,53 @@ function createWorkoutRunes() {
 					measures = {},
 					lastActivityAt = null
 				} = saved);
+				if (workoutData !== null && editingWorkoutId === null && !workoutData.clientId) {
+					workoutData.clientId = createId();
+				}
+				const rawAnnounced = saved.liveRecordAnnounced;
+				const rawLegacy = saved.liveRecordState;
+				if (
+					rawAnnounced &&
+					typeof rawAnnounced === 'object' &&
+					typeof rawAnnounced.userId === 'string' &&
+					typeof rawAnnounced.clientId === 'string' &&
+					Array.isArray(rawAnnounced.keys) &&
+					rawAnnounced.keys.every((k: unknown) => typeof k === 'string')
+				) {
+					liveRecordAnnounced = {
+						userId: rawAnnounced.userId,
+						clientId: rawAnnounced.clientId,
+						keys: rawAnnounced.keys
+					};
+				} else if (
+					workoutData !== null &&
+					editingWorkoutId === null &&
+					typeof workoutData.clientId === 'string' &&
+					rawLegacy &&
+					typeof rawLegacy === 'object' &&
+					typeof rawLegacy.workoutKey === 'string' &&
+					Array.isArray(rawLegacy.announced) &&
+					rawLegacy.announced.every((k: unknown) => typeof k === 'string')
+				) {
+					const legacySep = rawLegacy.workoutKey.indexOf('|');
+					const legacyUserId = legacySep > 0 ? rawLegacy.workoutKey.slice(0, legacySep) : '';
+					const legacySession = legacySep > 0 ? rawLegacy.workoutKey.slice(legacySep + 1) : '';
+					if (
+						legacyUserId.length > 0 &&
+						(typeof saved.liveSessionId !== 'string' || legacySession === saved.liveSessionId)
+					) {
+						liveRecordAnnounced = {
+							userId: legacyUserId,
+							clientId: workoutData.clientId,
+							keys: rawLegacy.announced
+						};
+						saveStoresToLocalStorage();
+					} else {
+						liveRecordAnnounced = null;
+					}
+				} else {
+					liveRecordAnnounced = null;
+				}
 			} catch {
 				// Never thrown away silently: kept as it was, under another key, and the person told
 				localStorage.setItem(WORKOUT_BACKUP_KEY, savedState);
@@ -127,7 +184,8 @@ function createWorkoutRunes() {
 				suggestionsFailed,
 				repsOnly,
 				measures,
-				lastActivityAt
+				lastActivityAt,
+				liveRecordAnnounced
 			})
 		);
 	}
@@ -142,6 +200,7 @@ function createWorkoutRunes() {
 		repsOnly = {};
 		measures = {};
 		lastActivityAt = null;
+		liveRecordAnnounced = null;
 		saveStoresToLocalStorage();
 	}
 
@@ -591,6 +650,7 @@ function createWorkoutRunes() {
 		repsOnly = {};
 		measures = {};
 		lastActivityAt = null;
+		liveRecordAnnounced = null;
 		loadRepsOnly(workout.workoutExercises.map((ex) => ex.name));
 		// Keep the logged measure, except an all-skipped row has no values to infer it from.
 		for (const ex of workout.workoutExercises) {
@@ -648,6 +708,13 @@ function createWorkoutRunes() {
 			lastActivityAt = value;
 			saveStoresToLocalStorage();
 		},
+		get liveRecordAnnounced() {
+			return liveRecordAnnounced;
+		},
+		set liveRecordAnnounced(value) {
+			liveRecordAnnounced = value;
+			saveStoresToLocalStorage();
+		},
 		markActivity,
 		hasUnsavedEdits,
 		/** Whether a saved workout couldn't be opened; true only the first time it's asked */
@@ -669,6 +736,9 @@ function createWorkoutRunes() {
 			return workoutData;
 		},
 		set workoutData(value) {
+			if (value !== null && editingWorkoutId === null && !value.clientId) {
+				value = { ...value, clientId: createId() };
+			}
 			workoutData = value;
 			saveStoresToLocalStorage();
 		},

@@ -2,12 +2,12 @@
  * Personal records and lifetime milestones achieved in the rolling past 7 days, computed purely
  * from existing workout history so the server, client cache, and unit tests share exact rules.
  */
-import { bestSetEstimate } from './oneRepMax';
+import { estimatedOneRepMax } from './oneRepMax';
 import { getExerciseVolume, getSetVolume } from './workoutUtils';
 import { fromKg, isLevelUnit, roundWeight, unitLabel } from './weightUnits';
-import { distanceUnitLabel, formatDuration, fromMeters, roundDistance } from './distanceUnits';
+import { distanceUnitLabel, formatDuration, fromMeters } from './distanceUnits';
 import { measureOfSets } from './measure';
-import type { DistanceUnit, WeightUnit } from './prismaEnums';
+import type { DistanceUnit, ExerciseMeasure, WeightUnit } from './prismaEnums';
 
 export type PersonalRecordType =
 	| '1rm'
@@ -29,6 +29,16 @@ export const RECORD_TYPE_ORDER: readonly PersonalRecordType[] = [
 	'distance',
 	'duration'
 ];
+
+export const SET_LEVEL_RECORD_TYPES: readonly PersonalRecordType[] = [
+	'1rm',
+	'weight',
+	'setVolume',
+	'distance',
+	'duration'
+];
+
+export const SESSION_LEVEL_RECORD_TYPES: readonly PersonalRecordType[] = ['sessionVolume', 'sessionReps'];
 
 export const RECORD_SHORT_LABELS: Record<PersonalRecordType, string> = {
 	'1rm': '1RM',
@@ -55,6 +65,8 @@ export type PersonalRecordSet = {
 	skipped: boolean;
 	timeSeconds?: number | null;
 	distanceMeters?: number | null;
+	/** Optional 0-based UI set index for mapping live set-level medals back to the card's rows */
+	uiSetIndex?: number;
 	miniSets: { reps: number; load: number; RIR: number }[];
 };
 
@@ -184,7 +196,7 @@ export function localDateKey(date: Date): string {
 const EPSILON = 1e-6;
 
 function beats(next: number, prev: number): boolean {
-	return next > prev + EPSILON;
+	return Number.isFinite(next) && next > prev + EPSILON;
 }
 
 /** Highest threshold in [10, 25, 50, 100, 150..500 by 50, 600+ by 100] crossed when moving from `before` to `after` */
@@ -262,9 +274,9 @@ export function lifetimeVolumeInUnit(volumeKg: number, unit: WeightUnit): number
 	return roundWeight(fromKg(volumeKg, isLevelUnit(unit) ? 'KG' : unit));
 }
 
-type BestEntry = { value: number; at: string; dayKey: string };
+export type BestEntry = { value: number; at: string; dayKey: string };
 
-type ExerciseBests = {
+export type ExerciseBests = {
 	oneRm?: BestEntry;
 	weight?: BestEntry;
 	setVolume?: BestEntry;
@@ -272,6 +284,32 @@ type ExerciseBests = {
 	sessionReps?: BestEntry;
 	distance?: BestEntry;
 	duration?: BestEntry;
+};
+
+export type ExerciseLiveBaseline = {
+	exerciseId: string | null;
+	bodyweightFraction: number | null;
+	repsOnly: boolean;
+	assisted: boolean;
+	measure: ExerciseMeasure;
+	distanceUnit: DistanceUnit;
+	/** Raw bests from saved workouts on days strictly before workoutDayKey */
+	preDayBests: ExerciseBests;
+	/**
+	 * First-day baseline from earlier saved workouts ON workoutDayKey (for metrics with no preDayBests),
+	 * frozen once a saved workout today earned a visible medal for that metric.
+	 */
+	firstDayBests: ExerciseBests;
+	/** Raw bests across all saved workouts through workoutDayKey (pre-day + saved today) */
+	throughTodayBests: ExerciseBests;
+	/** Merged visible medals already earned by saved workouts on workoutDayKey */
+	savedTodayMedals: Partial<Record<PersonalRecordType, PersonalRecordItem>>;
+};
+
+export type LiveExerciseRecordResult = {
+	setMedalsByIndex: Map<number, PersonalRecordItem[]>;
+	sessionMedals: PersonalRecordItem[];
+	allItems: PersonalRecordItem[];
 };
 
 function isAssistedWorkoutExercise(
@@ -411,8 +449,24 @@ export function offsetDateKey(date: Date, utcOffsetMinutes: number): string {
 	return `${shifted.getUTCFullYear()}-${month}-${day}`;
 }
 
+function distanceMaxDecimals(unit: DistanceUnit): number {
+	return unit === 'M' || unit === 'FT' ? 0 : 3;
+}
+
+function roundRecordDistance(meters: number, unit: DistanceUnit): number {
+	const factor = 10 ** distanceMaxDecimals(unit);
+	return Math.round(fromMeters(meters, unit) * factor) / factor;
+}
+
+function decimalsUsed(value: number, maxDecimals: number): number {
+	if (maxDecimals <= 0) return 0;
+	const fixed = value.toFixed(maxDecimals).replace(/0+$/, '');
+	const dot = fixed.indexOf('.');
+	return dot === -1 ? 0 : fixed.length - dot - 1;
+}
+
 /** True when the new and previous values read the same once rounded for display */
-function sameWhenShown(item: PersonalRecordItem, unit: WeightUnit, distanceUnit: DistanceUnit): boolean {
+export function sameWhenShown(item: PersonalRecordItem, unit: WeightUnit, distanceUnit: DistanceUnit): boolean {
 	switch (item.type) {
 		case '1rm':
 		case 'weight':
@@ -421,8 +475,7 @@ function sameWhenShown(item: PersonalRecordItem, unit: WeightUnit, distanceUnit:
 			return roundWeight(fromKg(item.valueKg, unit)) === roundWeight(fromKg(item.prevValueKg, unit));
 		case 'distance':
 			return (
-				roundDistance(fromMeters(item.valueMeters, distanceUnit)) ===
-				roundDistance(fromMeters(item.prevValueMeters, distanceUnit))
+				roundRecordDistance(item.valueMeters, distanceUnit) === roundRecordDistance(item.prevValueMeters, distanceUnit)
 			);
 		default:
 			return false;
@@ -458,11 +511,50 @@ function dayKeyFromStarts(days: readonly PersonalRecordsDay[], fallbackOffsetMin
 	};
 }
 
+/** Resolves the single calendar day-key function from the options shared by Dashboard, Profile, and preview */
+export function resolvePersonalRecordsDayKeyOf(
+	options: Pick<ComputePersonalRecordsOptions, 'dayKeyOf' | 'days' | 'utcOffsetMinutes'>
+): (date: Date) => string {
+	if (options.dayKeyOf) return options.dayKeyOf;
+	if (options.days && options.days.length > 0) {
+		return dayKeyFromStarts(options.days, options.utcOffsetMinutes ?? 0);
+	}
+	if (typeof options.utcOffsetMinutes === 'number') {
+		return (d: Date) => offsetDateKey(d, options.utcOffsetMinutes!);
+	}
+	return localDateKey;
+}
+
 /** Pre-window (`startedAt < window.from`) lifetime totals computed across all of a user's workouts */
 export type PriorLifetimeTotals = {
 	workouts: number;
 	volumeKg: number;
 	reps: number;
+};
+
+export type PersonalRecordProvenance = {
+	workoutId: string;
+	exerciseIndex: number;
+	setIndex: number | null;
+};
+
+export type WalkedPersonalRecordExerciseRow = PersonalRecordExerciseRow & {
+	provenanceByType: Partial<Record<PersonalRecordType, PersonalRecordProvenance>>;
+};
+
+export type WalkExercisePersonalRecordsOptions = {
+	homeWeightUnit?: WeightUnit;
+	assistanceWeightSetIds?: ReadonlySet<string>;
+	/** Client `new Date().getTimezoneOffset()` so server day keys match the phone's local calendar */
+	utcOffsetMinutes?: number;
+	/** The phone's window days (see personalRecordsDays); they take priority over utcOffsetMinutes inside the window */
+	days?: readonly PersonalRecordsDay[];
+	/** Optional day-key function; defaults to offsetDateKey (when utcOffsetMinutes given) or localDateKey */
+	dayKeyOf?: (date: Date) => string;
+	/** Explicit typed folded pre-window bests (no synthetic workouts; never mutates caller's map) */
+	initialBests?: ReadonlyMap<string, ExerciseBests>;
+	/** Optional exercise distance-unit map keyed by `exerciseKeyOf` */
+	distanceUnitByKey?: ReadonlyMap<string, DistanceUnit>;
 };
 
 export type ComputePersonalRecordsOptions = {
@@ -487,28 +579,390 @@ export function headlineForItems(items: readonly PersonalRecordItem[]): string {
 	return `PR ${items.map((item) => RECORD_SHORT_LABELS[item.type]).join(' · ')}`;
 }
 
+type EvaluatedMetrics =
+	| { kind: 'distance'; maxMeters: number; setIndex: number }
+	| { kind: 'duration'; maxSeconds: number; setIndex: number }
+	| { kind: 'repsOnlyStrength'; sessionReps: number }
+	| {
+			kind: 'weightedStrength';
+			oneRm: {
+				estimateKg: number;
+				loadKg: number;
+				reps: number;
+				RIR: number;
+				setIndex: number;
+			} | null;
+			maxLoadKg: number | null;
+			maxLoadSetIndex: number | null;
+			bestSetVol: {
+				volumeKg: number;
+				loadKg: number;
+				reps: number;
+				hasMiniSets: boolean;
+				setIndex: number;
+			} | null;
+			sessionVolumeKg: number | null;
+			sessionReps: number | null;
+			bodyweightFraction: number | null;
+	  };
+
+function evaluateExerciseMetrics(
+	ex: PersonalRecordWorkoutExercise,
+	userBodyweight: number,
+	assistanceIds: ReadonlySet<string>
+): EvaluatedMetrics | null {
+	const doneSets = ex.sets
+		.map((set, fallbackIdx) => ({ set, setIndex: set.uiSetIndex ?? fallbackIdx }))
+		.filter(({ set }) => !set.skipped);
+	if (doneSets.length === 0) return null;
+
+	const measure = measureOfSets(ex.sets);
+	if (measure === 'DistanceTime') {
+		let maxMeters = 0;
+		let setIndex = -1;
+		for (const { set, setIndex: idx } of doneSets) {
+			if (set.distanceMeters != null && Number.isFinite(set.distanceMeters) && set.distanceMeters > 0) {
+				if (setIndex === -1 || beats(set.distanceMeters, maxMeters)) {
+					maxMeters = set.distanceMeters;
+					setIndex = idx;
+				}
+			}
+		}
+		return maxMeters > 0 ? { kind: 'distance', maxMeters, setIndex } : null;
+	}
+	if (measure === 'Time') {
+		let maxSeconds = 0;
+		let setIndex = -1;
+		for (const { set, setIndex: idx } of doneSets) {
+			if (set.timeSeconds != null && Number.isFinite(set.timeSeconds) && set.timeSeconds > 0) {
+				if (setIndex === -1 || beats(set.timeSeconds, maxSeconds)) {
+					maxSeconds = set.timeSeconds;
+					setIndex = idx;
+				}
+			}
+		}
+		return maxSeconds > 0 ? { kind: 'duration', maxSeconds, setIndex } : null;
+	}
+
+	// Reps-measured exercise
+	let sessionReps = 0;
+	for (const { set } of doneSets) {
+		sessionReps += set.reps + set.miniSets.reduce((sum, mini) => sum + mini.reps, 0);
+	}
+	const finiteSessionReps = Number.isFinite(sessionReps) && sessionReps > 0 ? sessionReps : null;
+
+	const repsOnly = ex.exercise?.repsOnly ?? false;
+	const levels = isLevelUnit(ex.weightUnit);
+	const assisted = isAssistedWorkoutExercise(ex, assistanceIds);
+
+	if (repsOnly || levels || assisted) {
+		return finiteSessionReps !== null
+			? {
+					kind: 'repsOnlyStrength',
+					sessionReps: finiteSessionReps
+				}
+			: null;
+	}
+
+	const share = (ex.bodyweightFraction ?? 0) * userBodyweight;
+	let bestOneRm: {
+		estimateKg: number;
+		loadKg: number;
+		reps: number;
+		RIR: number;
+		setIndex: number;
+	} | null = null;
+	let maxLoadKg = 0;
+	let maxLoadSetIndex: number | null = null;
+	let bestSetVol: {
+		volumeKg: number;
+		loadKg: number;
+		reps: number;
+		hasMiniSets: boolean;
+		setIndex: number;
+	} | null = null;
+
+	for (const { set, setIndex: idx } of doneSets) {
+		const estimateKg = estimatedOneRepMax(set.load, set.reps, set.RIR, share);
+		if (
+			estimateKg !== null &&
+			Number.isFinite(estimateKg) &&
+			(bestOneRm === null || beats(estimateKg, bestOneRm.estimateKg))
+		) {
+			bestOneRm = { estimateKg, loadKg: set.load, reps: set.reps, RIR: set.RIR, setIndex: idx };
+		}
+		if (
+			set.reps >= 1 &&
+			Number.isFinite(set.load) &&
+			set.load > 0 &&
+			(maxLoadSetIndex === null || beats(set.load, maxLoadKg))
+		) {
+			maxLoadKg = set.load;
+			maxLoadSetIndex = idx;
+		}
+		const vol = getSetVolume(set, userBodyweight, ex.bodyweightFraction);
+		if (Number.isFinite(vol) && vol > 0 && (bestSetVol === null || beats(vol, bestSetVol.volumeKg))) {
+			bestSetVol = {
+				volumeKg: vol,
+				loadKg: set.load,
+				reps: set.reps,
+				hasMiniSets: set.miniSets.length > 0,
+				setIndex: idx
+			};
+		}
+	}
+
+	const sessionVolumeKg = getExerciseVolume(ex, userBodyweight);
+
+	return {
+		kind: 'weightedStrength',
+		oneRm: bestOneRm,
+		maxLoadKg: maxLoadKg > 0 ? maxLoadKg : null,
+		maxLoadSetIndex,
+		bestSetVol,
+		sessionVolumeKg: Number.isFinite(sessionVolumeKg) && sessionVolumeKg > 0 ? sessionVolumeKg : null,
+		sessionReps: finiteSessionReps,
+		bodyweightFraction: ex.bodyweightFraction
+	};
+}
+
+function updateBest(current: BestEntry | undefined, value: number, at: string, dayKey: string): BestEntry {
+	if (!current || beats(value, current.value)) return { value, at, dayKey };
+	return current;
+}
+
+function applyMetricsToBests(bests: ExerciseBests, metrics: EvaluatedMetrics, at: string, dayKey: string): void {
+	if (metrics.kind === 'distance') {
+		bests.distance = updateBest(bests.distance, metrics.maxMeters, at, dayKey);
+	} else if (metrics.kind === 'duration') {
+		bests.duration = updateBest(bests.duration, metrics.maxSeconds, at, dayKey);
+	} else if (metrics.kind === 'repsOnlyStrength') {
+		if (metrics.sessionReps > 0) {
+			bests.sessionReps = updateBest(bests.sessionReps, metrics.sessionReps, at, dayKey);
+		}
+	} else {
+		if (metrics.oneRm) bests.oneRm = updateBest(bests.oneRm, metrics.oneRm.estimateKg, at, dayKey);
+		if (metrics.maxLoadKg !== null) bests.weight = updateBest(bests.weight, metrics.maxLoadKg, at, dayKey);
+		if (metrics.bestSetVol) {
+			bests.setVolume = updateBest(bests.setVolume, metrics.bestSetVol.volumeKg, at, dayKey);
+		}
+		if (metrics.sessionVolumeKg !== null) {
+			bests.sessionVolume = updateBest(bests.sessionVolume, metrics.sessionVolumeKg, at, dayKey);
+		}
+		if (metrics.sessionReps !== null) {
+			bests.sessionReps = updateBest(bests.sessionReps, metrics.sessionReps, at, dayKey);
+		}
+	}
+}
+
+type MetricCandidate = {
+	field: keyof ExerciseBests;
+	rawValue: number;
+	setIndex: number | null;
+	buildItem: (prior: BestEntry) => PersonalRecordItem;
+};
+
+function metricCandidatesOf(metrics: EvaluatedMetrics): MetricCandidate[] {
+	if (metrics.kind === 'distance') {
+		return [
+			{
+				field: 'distance',
+				rawValue: metrics.maxMeters,
+				setIndex: metrics.setIndex,
+				buildItem: (prior) => ({
+					type: 'distance',
+					valueMeters: metrics.maxMeters,
+					prevValueMeters: prior.value,
+					prevAt: prior.at,
+					prevDayKey: prior.dayKey
+				})
+			}
+		];
+	}
+	if (metrics.kind === 'duration') {
+		return [
+			{
+				field: 'duration',
+				rawValue: metrics.maxSeconds,
+				setIndex: metrics.setIndex,
+				buildItem: (prior) => ({
+					type: 'duration',
+					valueSeconds: metrics.maxSeconds,
+					prevValueSeconds: prior.value,
+					prevAt: prior.at,
+					prevDayKey: prior.dayKey
+				})
+			}
+		];
+	}
+	if (metrics.kind === 'repsOnlyStrength') {
+		if (metrics.sessionReps <= 0) return [];
+		return [
+			{
+				field: 'sessionReps',
+				rawValue: metrics.sessionReps,
+				setIndex: null,
+				buildItem: (prior) => ({
+					type: 'sessionReps',
+					value: metrics.sessionReps,
+					prevValue: prior.value,
+					prevAt: prior.at,
+					prevDayKey: prior.dayKey
+				})
+			}
+		];
+	}
+
+	const out: MetricCandidate[] = [];
+	if (metrics.oneRm) {
+		const oneRm = metrics.oneRm;
+		out.push({
+			field: 'oneRm',
+			rawValue: oneRm.estimateKg,
+			setIndex: oneRm.setIndex,
+			buildItem: (prior) => ({
+				type: '1rm',
+				valueKg: oneRm.estimateKg,
+				prevValueKg: prior.value,
+				prevAt: prior.at,
+				prevDayKey: prior.dayKey,
+				setLoadKg: oneRm.loadKg,
+				setReps: oneRm.reps,
+				setRIR: oneRm.RIR,
+				bodyweightFraction: metrics.bodyweightFraction
+			})
+		});
+	}
+	if (metrics.maxLoadKg !== null) {
+		const maxLoadKg = metrics.maxLoadKg;
+		out.push({
+			field: 'weight',
+			rawValue: maxLoadKg,
+			setIndex: metrics.maxLoadSetIndex,
+			buildItem: (prior) => ({
+				type: 'weight',
+				valueKg: maxLoadKg,
+				prevValueKg: prior.value,
+				prevAt: prior.at,
+				prevDayKey: prior.dayKey
+			})
+		});
+	}
+	if (metrics.bestSetVol) {
+		const bestSetVol = metrics.bestSetVol;
+		out.push({
+			field: 'setVolume',
+			rawValue: bestSetVol.volumeKg,
+			setIndex: bestSetVol.setIndex,
+			buildItem: (prior) => ({
+				type: 'setVolume',
+				valueKg: bestSetVol.volumeKg,
+				prevValueKg: prior.value,
+				prevAt: prior.at,
+				prevDayKey: prior.dayKey,
+				setLoadKg: bestSetVol.loadKg,
+				setReps: bestSetVol.reps,
+				hasMiniSets: bestSetVol.hasMiniSets,
+				bodyweightFraction: metrics.bodyweightFraction
+			})
+		});
+	}
+	if (metrics.sessionVolumeKg !== null) {
+		const sessionVolumeKg = metrics.sessionVolumeKg;
+		out.push({
+			field: 'sessionVolume',
+			rawValue: sessionVolumeKg,
+			setIndex: null,
+			buildItem: (prior) => ({
+				type: 'sessionVolume',
+				valueKg: sessionVolumeKg,
+				prevValueKg: prior.value,
+				prevAt: prior.at,
+				prevDayKey: prior.dayKey
+			})
+		});
+	}
+	if (metrics.sessionReps !== null) {
+		const sessionReps = metrics.sessionReps;
+		out.push({
+			field: 'sessionReps',
+			rawValue: sessionReps,
+			setIndex: null,
+			buildItem: (prior) => ({
+				type: 'sessionReps',
+				value: sessionReps,
+				prevValue: prior.value,
+				prevAt: prior.at,
+				prevDayKey: prior.dayKey
+			})
+		});
+	}
+	return out;
+}
+
+const BEST_FIELD_TO_RECORD_TYPE: Record<keyof ExerciseBests, PersonalRecordType> = {
+	oneRm: '1rm',
+	weight: 'weight',
+	setVolume: 'setVolume',
+	sessionVolume: 'sessionVolume',
+	sessionReps: 'sessionReps',
+	distance: 'distance',
+	duration: 'duration'
+};
+
 /**
- * Computes all personal records and lifetime milestones set inside `[window.from, window.to)`.
- * Workouts are walked chronologically:
- * - Same-day workouts for the same exercise merge into a single row showing the best value achieved
- *   that day, compared against the all-time best before that day's first workout.
- * - Different days in the window compare against the running best (so an exercise can PR twice in a week).
- * - First-ever performance of an exercise has no prior best to beat and produces no PR.
+ * Folds a set of workouts (sorted chronologically) into a per-exercise bests map using the exact
+ * same metric evaluation rules as `walkExercisePersonalRecords` and `computePersonalRecords`.
  */
-export function computePersonalRecords(
+export function foldWorkoutsIntoBests(
+	workouts: readonly PersonalRecordWorkout[],
+	dayKeyOf: (date: Date) => string,
+	assistanceIds: ReadonlySet<string>,
+	initialBests?: ReadonlyMap<string, ExerciseBests>
+): Map<string, ExerciseBests> {
+	const bestsByExercise = new Map<string, ExerciseBests>();
+	if (initialBests) {
+		for (const [key, entry] of initialBests) {
+			bestsByExercise.set(key, { ...entry });
+		}
+	}
+	const sorted = workouts
+		.map((w) => ({ workout: w, startedAt: new Date(w.startedAt) }))
+		.filter(({ startedAt }) => !Number.isNaN(startedAt.getTime()))
+		.sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || a.workout.id.localeCompare(b.workout.id));
+	for (const { workout, startedAt } of sorted) {
+		const at = startedAt.toISOString();
+		const dayKey = dayKeyOf(startedAt);
+		for (const ex of workout.workoutExercises) {
+			const metrics = evaluateExerciseMetrics(ex, workout.userBodyweight, assistanceIds);
+			if (!metrics) continue;
+			const key = exerciseKeyOf(ex);
+			const bests = bestsByExercise.get(key) ?? {};
+			applyMetricsToBests(bests, metrics, at, dayKey);
+			bestsByExercise.set(key, bests);
+		}
+	}
+	return bestsByExercise;
+}
+
+/**
+ * Pure per-exercise personal record walk inside `[window.from, window.to)` with **no milestone counters**
+ * (so partial exercise-scoped history never fabricates lifetime totals).
+ * - Accepts explicit typed `initialBests` for pre-window history (no synthetic workouts).
+ * - Tracks per-metric provenance `(workoutId, exerciseIndex, setIndex)` for live UI placement and
+ *   duplicate exercise occurrences within a single workout.
+ * - First-ever log of a metric sets the baseline and earns no medal; a later workout on that same
+ *   first day visibly beating it earns a medal (e.g. 100 -> 105 -> 110 on Day 1 yields 110, prev 100).
+ * - Gains smaller than display rounding advance the raw baseline without earning a medal.
+ */
+export function walkExercisePersonalRecords(
 	workouts: readonly PersonalRecordWorkout[],
 	window: { from: Date; to: Date },
-	options: ComputePersonalRecordsOptions = {}
-): PersonalRecordsResult {
+	options: WalkExercisePersonalRecordsOptions = {}
+): WalkedPersonalRecordExerciseRow[] {
 	const homeUnit: WeightUnit = isLevelUnit(options.homeWeightUnit) ? 'KG' : (options.homeWeightUnit ?? 'KG');
 	const assistanceIds = options.assistanceWeightSetIds ?? new Set<string>();
-	const dayKeyOf =
-		options.dayKeyOf ??
-		(options.days && options.days.length > 0
-			? dayKeyFromStarts(options.days, options.utcOffsetMinutes ?? 0)
-			: typeof options.utcOffsetMinutes === 'number'
-				? (d: Date) => offsetDateKey(d, options.utcOffsetMinutes!)
-				: localDateKey);
+	const dayKeyOf = resolvePersonalRecordsDayKeyOf(options);
 
 	const fromMs = window.from.getTime();
 	const toMs = window.to.getTime();
@@ -519,8 +973,19 @@ export function computePersonalRecords(
 		.sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || a.workout.id.localeCompare(b.workout.id));
 
 	const bestsByExercise = new Map<string, ExerciseBests>();
+	if (options.initialBests) {
+		for (const [key, entry] of options.initialBests) {
+			bestsByExercise.set(key, { ...entry });
+		}
+	}
+
 	const latestNameByKey = new Map<string, string>();
 	const distanceUnitByKey = new Map<string, DistanceUnit>();
+	if (options.distanceUnitByKey) {
+		for (const [key, unit] of options.distanceUnitByKey) {
+			distanceUnitByKey.set(key, unit);
+		}
+	}
 
 	// Track latest exercise display name & distanceUnit across all workouts
 	for (const { workout } of sorted) {
@@ -531,157 +996,29 @@ export function computePersonalRecords(
 		}
 	}
 
-	let totalWorkouts = options.priorTotals?.workouts ?? 0;
-	let totalVolumeKg = options.priorTotals?.volumeKg ?? 0;
-	let totalReps = options.priorTotals?.reps ?? 0;
-
-	// Single conversion & rounding point for volume milestones so summing kg in SQL vs JS never drifts at a threshold
-	const volumeInHomeUnit = (kg: number) => lifetimeVolumeInUnit(kg, homeUnit);
-
-	// Highest milestone crossed inside the window per counter
-	const milestonesCrossed = new Map<
-		MilestoneType,
-		{ threshold: number; workoutId: string; dayKey: string; achievedAt: string }
-	>();
-
-	// Group workouts inside the window by calendar day so two workouts on the same day compare against
-	// the best from before that day's first workout, then merge into one row per exercise per day.
-	const evaluateExerciseMetrics = (ex: PersonalRecordWorkoutExercise, userBodyweight: number) => {
-		const doneSets = ex.sets.filter((s) => !s.skipped);
-		if (doneSets.length === 0) return null;
-
-		const measure = measureOfSets(ex.sets);
-		if (measure === 'DistanceTime') {
-			let maxMeters = 0;
-			for (const set of doneSets) {
-				if (set.distanceMeters != null && set.distanceMeters > maxMeters) maxMeters = set.distanceMeters;
-			}
-			return maxMeters > 0 ? { kind: 'distance' as const, maxMeters } : null;
-		}
-		if (measure === 'Time') {
-			let maxSeconds = 0;
-			for (const set of doneSets) {
-				if (set.timeSeconds != null && set.timeSeconds > maxSeconds) maxSeconds = set.timeSeconds;
-			}
-			return maxSeconds > 0 ? { kind: 'duration' as const, maxSeconds } : null;
-		}
-
-		// Reps-measured exercise
-		let sessionReps = 0;
-		for (const set of doneSets) {
-			sessionReps += set.reps + set.miniSets.reduce((sum, mini) => sum + mini.reps, 0);
-		}
-
-		const repsOnly = ex.exercise?.repsOnly ?? false;
-		const levels = isLevelUnit(ex.weightUnit);
-		const assisted = isAssistedWorkoutExercise(ex, assistanceIds);
-
-		if (repsOnly || levels || assisted) {
-			return {
-				kind: 'repsOnlyStrength' as const,
-				sessionReps
-			};
-		}
-
-		const est = bestSetEstimate(ex, userBodyweight, false);
-		let maxLoadKg = 0;
-		for (const set of doneSets) {
-			if (set.reps >= 1 && set.load > maxLoadKg) maxLoadKg = set.load;
-		}
-
-		let bestSetVol: {
-			volumeKg: number;
-			loadKg: number;
-			reps: number;
-			hasMiniSets: boolean;
-		} | null = null;
-		for (const set of doneSets) {
-			const vol = getSetVolume(set, userBodyweight, ex.bodyweightFraction);
-			if (vol > 0 && (bestSetVol === null || vol > bestSetVol.volumeKg)) {
-				bestSetVol = {
-					volumeKg: vol,
-					loadKg: set.load,
-					reps: set.reps,
-					hasMiniSets: set.miniSets.length > 0
-				};
-			}
-		}
-
-		const sessionVolumeKg = getExerciseVolume(ex, userBodyweight);
-
-		return {
-			kind: 'weightedStrength' as const,
-			oneRm: est
-				? {
-						estimateKg: est.estimateKg,
-						loadKg: est.set.load,
-						reps: est.set.reps,
-						RIR: est.set.RIR
-					}
-				: null,
-			maxLoadKg: maxLoadKg > 0 ? maxLoadKg : null,
-			bestSetVol,
-			sessionVolumeKg: sessionVolumeKg > 0 ? sessionVolumeKg : null,
-			sessionReps: sessionReps > 0 ? sessionReps : null,
-			bodyweightFraction: ex.bodyweightFraction
-		};
-	};
-
-	const updateBest = (current: BestEntry | undefined, value: number, at: string, dayKey: string): BestEntry => {
-		if (!current || beats(value, current.value)) return { value, at, dayKey };
-		return current;
-	};
-
 	const applyWorkoutToBests = (workout: PersonalRecordWorkout, startedAt: Date) => {
 		const at = startedAt.toISOString();
 		const dayKey = dayKeyOf(startedAt);
 		for (const ex of workout.workoutExercises) {
-			const metrics = evaluateExerciseMetrics(ex, workout.userBodyweight);
+			const metrics = evaluateExerciseMetrics(ex, workout.userBodyweight, assistanceIds);
 			if (!metrics) continue;
 			const key = exerciseKeyOf(ex);
 			const bests = bestsByExercise.get(key) ?? {};
-			if (metrics.kind === 'distance') {
-				bests.distance = updateBest(bests.distance, metrics.maxMeters, at, dayKey);
-			} else if (metrics.kind === 'duration') {
-				bests.duration = updateBest(bests.duration, metrics.maxSeconds, at, dayKey);
-			} else if (metrics.kind === 'repsOnlyStrength') {
-				if (metrics.sessionReps > 0) {
-					bests.sessionReps = updateBest(bests.sessionReps, metrics.sessionReps, at, dayKey);
-				}
-			} else {
-				if (metrics.oneRm) bests.oneRm = updateBest(bests.oneRm, metrics.oneRm.estimateKg, at, dayKey);
-				if (metrics.maxLoadKg !== null) bests.weight = updateBest(bests.weight, metrics.maxLoadKg, at, dayKey);
-				if (metrics.bestSetVol) {
-					bests.setVolume = updateBest(bests.setVolume, metrics.bestSetVol.volumeKg, at, dayKey);
-				}
-				if (metrics.sessionVolumeKg !== null) {
-					bests.sessionVolume = updateBest(bests.sessionVolume, metrics.sessionVolumeKg, at, dayKey);
-				}
-				if (metrics.sessionReps !== null) {
-					bests.sessionReps = updateBest(bests.sessionReps, metrics.sessionReps, at, dayKey);
-				}
-			}
+			applyMetricsToBests(bests, metrics, at, dayKey);
 			bestsByExercise.set(key, bests);
 		}
 	};
 
-	// Partition into prior (< fromMs) and in-window ([fromMs, toMs))
 	const inWindow: { workout: PersonalRecordWorkout; startedAt: Date; dayKey: string }[] = [];
 	for (const entry of sorted) {
 		if (entry.startedAt.getTime() < fromMs) {
 			applyWorkoutToBests(entry.workout, entry.startedAt);
-			if (!options.priorTotals) {
-				totalWorkouts += 1;
-				totalVolumeKg += workoutVolumeKg(entry.workout);
-				totalReps += workoutReps(entry.workout);
-			}
 		} else {
 			inWindow.push({ ...entry, dayKey: dayKeyOf(entry.startedAt) });
 		}
 	}
 
-	// Walk in-window workouts grouped by calendar day (chronological)
-	const exerciseRows: PersonalRecordExerciseRow[] = [];
+	const exerciseRows: WalkedPersonalRecordExerciseRow[] = [];
 
 	let idx = 0;
 	while (idx < inWindow.length) {
@@ -692,64 +1029,34 @@ export function computePersonalRecords(
 			idx++;
 		}
 
-		// Snapshot prior bests at the start of this day (before the day's first workout)
 		const dayCandidates = new Map<
 			string,
 			{
 				achievedAt: string;
 				itemsByType: Map<PersonalRecordType, PersonalRecordItem>;
+				provenanceByType: Partial<Record<PersonalRecordType, PersonalRecordProvenance>>;
 			}
 		>();
+		// For metrics with no pre-day history, the first log on this day sets the baseline (advancing on
+		// below-rounding gains until a visible medal is earned, then freezing so 100 -> 105 -> 110 reports prev 100).
+		const firstDayBestsByExercise = new Map<string, ExerciseBests>();
 
 		for (const { workout, startedAt } of dayWorkouts) {
 			const at = startedAt.toISOString();
-
-			// Lifetime milestones per workout
-			const prevWorkouts = totalWorkouts;
-			const prevVol = volumeInHomeUnit(totalVolumeKg);
-			const prevReps = totalReps;
-
-			totalWorkouts += 1;
-			totalVolumeKg += workoutVolumeKg(workout);
-			const nextVol = volumeInHomeUnit(totalVolumeKg);
-			totalReps += workoutReps(workout);
-
-			const wCross = workoutMilestoneThresholdsCrossed(prevWorkouts, totalWorkouts);
-			if (wCross !== null) {
-				const existing = milestonesCrossed.get('workouts');
-				if (!existing || wCross > existing.threshold) {
-					milestonesCrossed.set('workouts', { threshold: wCross, workoutId: workout.id, dayKey, achievedAt: at });
-				}
-			}
-			const vCross = volumeMilestoneThresholdsCrossed(prevVol, nextVol);
-			if (vCross !== null) {
-				const existing = milestonesCrossed.get('volume');
-				if (!existing || vCross > existing.threshold) {
-					milestonesCrossed.set('volume', { threshold: vCross, workoutId: workout.id, dayKey, achievedAt: at });
-				}
-			}
-			const rCross = repsMilestoneThresholdsCrossed(prevReps, totalReps);
-			if (rCross !== null) {
-				const existing = milestonesCrossed.get('reps');
-				if (!existing || rCross > existing.threshold) {
-					milestonesCrossed.set('reps', { threshold: rCross, workoutId: workout.id, dayKey, achievedAt: at });
-				}
-			}
-
-			// Exercise PRs against pre-day bests
-			for (const ex of workout.workoutExercises) {
-				const metrics = evaluateExerciseMetrics(ex, workout.userBodyweight);
-				if (!metrics) continue;
+			const workoutFirstDayUpdates: Array<{ key: string; field: keyof ExerciseBests; rawValue: number }> = [];
+			workout.workoutExercises.forEach((ex, exerciseIndex) => {
+				const metrics = evaluateExerciseMetrics(ex, workout.userBodyweight, assistanceIds);
+				if (!metrics) return;
 				const key = exerciseKeyOf(ex);
-				const prior = bestsByExercise.get(key);
-				if (!prior) continue; // No earlier history before this day -> cannot set a PR
+				const preDayPrior = bestsByExercise.get(key);
+				const distanceUnit = distanceUnitByKey.get(key) ?? 'KM';
 
-				const recordItem = (item: PersonalRecordItem, rawValue: number) => {
-					// A win smaller than the display rounding would show as "100 kg, prev 100 kg": not a record
-					if (sameWhenShown(item, homeUnit, distanceUnitByKey.get(key) ?? 'KM')) return;
+				const recordItem = (item: PersonalRecordItem, rawValue: number, setIndex: number | null) => {
+					// A win smaller than display rounding would show as "100 kg, prev 100 kg": not a record
+					if (sameWhenShown(item, homeUnit, distanceUnit)) return;
 					let entry = dayCandidates.get(key);
 					if (!entry) {
-						entry = { achievedAt: at, itemsByType: new Map() };
+						entry = { achievedAt: at, itemsByType: new Map(), provenanceByType: {} };
 						dayCandidates.set(key, entry);
 					}
 					if (at > entry.achievedAt) entry.achievedAt = at;
@@ -757,130 +1064,37 @@ export function computePersonalRecords(
 					const existingVal = existing ? rawValueOfItem(existing) : -Infinity;
 					if (!existing || beats(rawValue, existingVal)) {
 						entry.itemsByType.set(item.type, item);
+						entry.provenanceByType[item.type] = { workoutId: workout.id, exerciseIndex, setIndex };
 					}
 				};
 
-				if (metrics.kind === 'distance') {
-					if (prior.distance && beats(metrics.maxMeters, prior.distance.value)) {
-						recordItem(
-							{
-								type: 'distance',
-								valueMeters: metrics.maxMeters,
-								prevValueMeters: prior.distance.value,
-								prevAt: prior.distance.at,
-								prevDayKey: prior.distance.dayKey
-							},
-							metrics.maxMeters
-						);
+				for (const candidate of metricCandidatesOf(metrics)) {
+					const preDayEntry = preDayPrior?.[candidate.field];
+					const firstDayBests = firstDayBestsByExercise.get(key);
+					const effectivePrior = preDayEntry ?? firstDayBests?.[candidate.field];
+
+					if (effectivePrior && beats(candidate.rawValue, effectivePrior.value)) {
+						recordItem(candidate.buildItem(effectivePrior), candidate.rawValue, candidate.setIndex);
 					}
-				} else if (metrics.kind === 'duration') {
-					if (prior.duration && beats(metrics.maxSeconds, prior.duration.value)) {
-						recordItem(
-							{
-								type: 'duration',
-								valueSeconds: metrics.maxSeconds,
-								prevValueSeconds: prior.duration.value,
-								prevAt: prior.duration.at,
-								prevDayKey: prior.duration.dayKey
-							},
-							metrics.maxSeconds
-						);
-					}
-				} else if (metrics.kind === 'repsOnlyStrength') {
-					if (prior.sessionReps && metrics.sessionReps > 0 && beats(metrics.sessionReps, prior.sessionReps.value)) {
-						recordItem(
-							{
-								type: 'sessionReps',
-								value: metrics.sessionReps,
-								prevValue: prior.sessionReps.value,
-								prevAt: prior.sessionReps.at,
-								prevDayKey: prior.sessionReps.dayKey
-							},
-							metrics.sessionReps
-						);
-					}
-				} else {
-					if (metrics.oneRm && prior.oneRm && beats(metrics.oneRm.estimateKg, prior.oneRm.value)) {
-						recordItem(
-							{
-								type: '1rm',
-								valueKg: metrics.oneRm.estimateKg,
-								prevValueKg: prior.oneRm.value,
-								prevAt: prior.oneRm.at,
-								prevDayKey: prior.oneRm.dayKey,
-								setLoadKg: metrics.oneRm.loadKg,
-								setReps: metrics.oneRm.reps,
-								setRIR: metrics.oneRm.RIR,
-								bodyweightFraction: metrics.bodyweightFraction
-							},
-							metrics.oneRm.estimateKg
-						);
-					}
-					if (metrics.maxLoadKg !== null && prior.weight && beats(metrics.maxLoadKg, prior.weight.value)) {
-						recordItem(
-							{
-								type: 'weight',
-								valueKg: metrics.maxLoadKg,
-								prevValueKg: prior.weight.value,
-								prevAt: prior.weight.at,
-								prevDayKey: prior.weight.dayKey
-							},
-							metrics.maxLoadKg
-						);
-					}
-					if (metrics.bestSetVol && prior.setVolume && beats(metrics.bestSetVol.volumeKg, prior.setVolume.value)) {
-						recordItem(
-							{
-								type: 'setVolume',
-								valueKg: metrics.bestSetVol.volumeKg,
-								prevValueKg: prior.setVolume.value,
-								prevAt: prior.setVolume.at,
-								prevDayKey: prior.setVolume.dayKey,
-								setLoadKg: metrics.bestSetVol.loadKg,
-								setReps: metrics.bestSetVol.reps,
-								hasMiniSets: metrics.bestSetVol.hasMiniSets,
-								bodyweightFraction: metrics.bodyweightFraction
-							},
-							metrics.bestSetVol.volumeKg
-						);
-					}
-					if (
-						metrics.sessionVolumeKg !== null &&
-						prior.sessionVolume &&
-						beats(metrics.sessionVolumeKg, prior.sessionVolume.value)
-					) {
-						recordItem(
-							{
-								type: 'sessionVolume',
-								valueKg: metrics.sessionVolumeKg,
-								prevValueKg: prior.sessionVolume.value,
-								prevAt: prior.sessionVolume.at,
-								prevDayKey: prior.sessionVolume.dayKey
-							},
-							metrics.sessionVolumeKg
-						);
-					}
-					if (
-						metrics.sessionReps !== null &&
-						prior.sessionReps &&
-						beats(metrics.sessionReps, prior.sessionReps.value)
-					) {
-						recordItem(
-							{
-								type: 'sessionReps',
-								value: metrics.sessionReps,
-								prevValue: prior.sessionReps.value,
-								prevAt: prior.sessionReps.at,
-								prevDayKey: prior.sessionReps.dayKey
-							},
-							metrics.sessionReps
-						);
+
+					if (!preDayEntry) {
+						workoutFirstDayUpdates.push({ key, field: candidate.field, rawValue: candidate.rawValue });
 					}
 				}
+			});
+
+			// Commit first-day baselines only at the workout boundary so multiple occurrences of the same
+			// exercise inside one workout (e.g. after merging) never compare against each other.
+			for (const update of workoutFirstDayUpdates) {
+				const recordType = BEST_FIELD_TO_RECORD_TYPE[update.field];
+				const hasVisibleMedalToday = dayCandidates.get(update.key)?.itemsByType.has(recordType) ?? false;
+				if (hasVisibleMedalToday) continue;
+				const nextFirstDay = firstDayBestsByExercise.get(update.key) ?? {};
+				nextFirstDay[update.field] = updateBest(nextFirstDay[update.field], update.rawValue, at, dayKey);
+				firstDayBestsByExercise.set(update.key, nextFirstDay);
 			}
 		}
 
-		// Emit combined rows for this day, and then advance running bests with all of today's workouts
 		for (const [key, candidate] of dayCandidates) {
 			const items = RECORD_TYPE_ORDER.flatMap((t) => {
 				const found = candidate.itemsByType.get(t);
@@ -895,7 +1109,8 @@ export function computePersonalRecords(
 				dayKey,
 				achievedAt: candidate.achievedAt,
 				headline: headlineForItems(items),
-				items
+				items,
+				provenanceByType: candidate.provenanceByType
 			});
 		}
 
@@ -903,6 +1118,97 @@ export function computePersonalRecords(
 			applyWorkoutToBests(workout, startedAt);
 		}
 	}
+
+	exerciseRows.sort((a, b) => {
+		if (a.dayKey !== b.dayKey) return b.dayKey.localeCompare(a.dayKey);
+		const aOrder = RECORD_TYPE_ORDER.indexOf(a.items[0].type);
+		const bOrder = RECORD_TYPE_ORDER.indexOf(b.items[0].type);
+		if (aOrder !== bOrder) return aOrder - bOrder;
+		return a.exerciseName.localeCompare(b.exerciseName);
+	});
+
+	return exerciseRows;
+}
+
+/**
+ * Computes all personal records and lifetime milestones set inside `[window.from, window.to)`.
+ * Delegates per-exercise record qualification directly to `walkExercisePersonalRecords`.
+ */
+export function computePersonalRecords(
+	workouts: readonly PersonalRecordWorkout[],
+	window: { from: Date; to: Date },
+	options: ComputePersonalRecordsOptions = {}
+): PersonalRecordsResult {
+	const homeUnit: WeightUnit = isLevelUnit(options.homeWeightUnit) ? 'KG' : (options.homeWeightUnit ?? 'KG');
+	const dayKeyOf = resolvePersonalRecordsDayKeyOf(options);
+
+	const fromMs = window.from.getTime();
+	const toMs = window.to.getTime();
+
+	const sorted = workouts
+		.map((w) => ({ workout: w, startedAt: new Date(w.startedAt) }))
+		.filter(({ startedAt }) => !Number.isNaN(startedAt.getTime()) && startedAt.getTime() < toMs)
+		.sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || a.workout.id.localeCompare(b.workout.id));
+
+	let totalWorkouts = options.priorTotals?.workouts ?? 0;
+	let totalVolumeKg = options.priorTotals?.volumeKg ?? 0;
+	let totalReps = options.priorTotals?.reps ?? 0;
+
+	// Single conversion & rounding point for volume milestones so summing kg in SQL vs JS never drifts at a threshold
+	const volumeInHomeUnit = (kg: number) => lifetimeVolumeInUnit(kg, homeUnit);
+
+	const milestonesCrossed = new Map<
+		MilestoneType,
+		{ threshold: number; workoutId: string; dayKey: string; achievedAt: string }
+	>();
+
+	for (const { workout, startedAt } of sorted) {
+		if (startedAt.getTime() < fromMs) {
+			if (!options.priorTotals) {
+				totalWorkouts += 1;
+				totalVolumeKg += workoutVolumeKg(workout);
+				totalReps += workoutReps(workout);
+			}
+			continue;
+		}
+		const at = startedAt.toISOString();
+		const dayKey = dayKeyOf(startedAt);
+		const prevWorkouts = totalWorkouts;
+		const prevVol = volumeInHomeUnit(totalVolumeKg);
+		const prevReps = totalReps;
+
+		totalWorkouts += 1;
+		totalVolumeKg += workoutVolumeKg(workout);
+		const nextVol = volumeInHomeUnit(totalVolumeKg);
+		totalReps += workoutReps(workout);
+
+		const wCross = workoutMilestoneThresholdsCrossed(prevWorkouts, totalWorkouts);
+		if (wCross !== null) {
+			const existing = milestonesCrossed.get('workouts');
+			if (!existing || wCross > existing.threshold) {
+				milestonesCrossed.set('workouts', { threshold: wCross, workoutId: workout.id, dayKey, achievedAt: at });
+			}
+		}
+		const vCross = volumeMilestoneThresholdsCrossed(prevVol, nextVol);
+		if (vCross !== null) {
+			const existing = milestonesCrossed.get('volume');
+			if (!existing || vCross > existing.threshold) {
+				milestonesCrossed.set('volume', { threshold: vCross, workoutId: workout.id, dayKey, achievedAt: at });
+			}
+		}
+		const rCross = repsMilestoneThresholdsCrossed(prevReps, totalReps);
+		if (rCross !== null) {
+			const existing = milestonesCrossed.get('reps');
+			if (!existing || rCross > existing.threshold) {
+				milestonesCrossed.set('reps', { threshold: rCross, workoutId: workout.id, dayKey, achievedAt: at });
+			}
+		}
+	}
+
+	const walkedExerciseRows = walkExercisePersonalRecords(workouts, window, options);
+	const exerciseRows: PersonalRecordExerciseRow[] = walkedExerciseRows.map(
+		({ provenanceByType: _provenance, ...row }) => row
+	);
 
 	const milestoneRows: PersonalRecordMilestoneRow[] = MILESTONE_ORDER.flatMap((type) => {
 		const hit = milestonesCrossed.get(type);
@@ -1010,13 +1316,22 @@ export function formatPersonalRecordItem(
 		}
 		case 'distance': {
 			const distLabel = distanceUnitLabel(distanceUnit);
-			const newDist = roundDistance(fromMeters(item.valueMeters, distanceUnit));
-			const prevDist = roundDistance(fromMeters(item.prevValueMeters, distanceUnit));
-			const diff = Math.max(0.01, roundDistance(newDist - prevDist));
+			const maxDec = distanceMaxDecimals(distanceUnit);
+			const factor = 10 ** maxDec;
+			const newDist = roundRecordDistance(item.valueMeters, distanceUnit);
+			const prevDist = roundRecordDistance(item.prevValueMeters, distanceUnit);
+			const rawDiff = Math.round((newDist - prevDist) * factor) / factor;
+			const diff = Math.max(1 / factor, rawDiff);
+			const decimals = Math.max(
+				decimalsUsed(newDist, maxDec),
+				decimalsUsed(prevDist, maxDec),
+				decimalsUsed(diff, maxDec)
+			);
+			const fmtOpts = { minimumFractionDigits: decimals, maximumFractionDigits: maxDec };
 			return {
-				valueText: `${prefix}${newDist.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${distLabel}`,
-				prevText: `${prevDist.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${distLabel}`,
-				deltaText: `+${diff.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${distLabel}`
+				valueText: `${prefix}${newDist.toLocaleString('en-US', fmtOpts)} ${distLabel}`,
+				prevText: `${prevDist.toLocaleString('en-US', fmtOpts)} ${distLabel}`,
+				deltaText: `+${diff.toLocaleString('en-US', fmtOpts)} ${distLabel}`
 			};
 		}
 		case 'duration': {
