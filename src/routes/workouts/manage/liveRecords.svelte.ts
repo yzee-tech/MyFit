@@ -582,7 +582,10 @@ function createLiveRecords() {
 					const ex = exercises[draftIdx];
 					if (!ex) continue;
 					const exKey = exerciseKeyForDraft(draftIdx, curSnap);
-					const freshItems = bucket.allItems.filter((item) => !announcedSet.has(announcedKey(exKey, item.type)));
+					const freshItems = bucket.allItems.filter(
+						(item) =>
+							!announcedSet.has(announcedKey(exKey, item.type)) && !announcedSet.has(announcedKey(ex.name, item.type))
+					);
 					if (freshItems.length === 0) continue;
 					for (const item of freshItems) {
 						announcedSet.add(announcedKey(exKey, item.type));

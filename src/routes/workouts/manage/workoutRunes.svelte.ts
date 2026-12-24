@@ -116,6 +116,7 @@ function createWorkoutRunes() {
 					workoutData.clientId = createId();
 				}
 				const rawAnnounced = saved.liveRecordAnnounced;
+				const rawLegacy = saved.liveRecordState;
 				if (
 					rawAnnounced &&
 					typeof rawAnnounced === 'object' &&
@@ -129,6 +130,32 @@ function createWorkoutRunes() {
 						clientId: rawAnnounced.clientId,
 						keys: rawAnnounced.keys
 					};
+				} else if (
+					workoutData !== null &&
+					editingWorkoutId === null &&
+					typeof workoutData.clientId === 'string' &&
+					rawLegacy &&
+					typeof rawLegacy === 'object' &&
+					typeof rawLegacy.workoutKey === 'string' &&
+					Array.isArray(rawLegacy.announced) &&
+					rawLegacy.announced.every((k: unknown) => typeof k === 'string')
+				) {
+					const legacySep = rawLegacy.workoutKey.indexOf('|');
+					const legacyUserId = legacySep > 0 ? rawLegacy.workoutKey.slice(0, legacySep) : '';
+					const legacySession = legacySep > 0 ? rawLegacy.workoutKey.slice(legacySep + 1) : '';
+					if (
+						legacyUserId.length > 0 &&
+						(typeof saved.liveSessionId !== 'string' || legacySession === saved.liveSessionId)
+					) {
+						liveRecordAnnounced = {
+							userId: legacyUserId,
+							clientId: workoutData.clientId,
+							keys: rawLegacy.announced
+						};
+						saveStoresToLocalStorage();
+					} else {
+						liveRecordAnnounced = null;
+					}
 				} else {
 					liveRecordAnnounced = null;
 				}

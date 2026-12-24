@@ -1031,6 +1031,7 @@ export function walkExercisePersonalRecords(
 
 		for (const { workout, startedAt } of dayWorkouts) {
 			const at = startedAt.toISOString();
+			const workoutFirstDayUpdates: Array<{ key: string; field: keyof ExerciseBests; rawValue: number }> = [];
 			workout.workoutExercises.forEach((ex, exerciseIndex) => {
 				const metrics = evaluateExerciseMetrics(ex, workout.userBodyweight, assistanceIds);
 				if (!metrics) return;
@@ -1064,15 +1065,22 @@ export function walkExercisePersonalRecords(
 						recordItem(candidate.buildItem(effectivePrior), candidate.rawValue, candidate.setIndex);
 					}
 
-					const recordType = BEST_FIELD_TO_RECORD_TYPE[candidate.field];
-					const hasVisibleMedalToday = dayCandidates.get(key)?.itemsByType.has(recordType) ?? false;
-					if (!preDayEntry && !hasVisibleMedalToday) {
-						const nextFirstDay = firstDayBests ?? {};
-						nextFirstDay[candidate.field] = updateBest(nextFirstDay[candidate.field], candidate.rawValue, at, dayKey);
-						firstDayBestsByExercise.set(key, nextFirstDay);
+					if (!preDayEntry) {
+						workoutFirstDayUpdates.push({ key, field: candidate.field, rawValue: candidate.rawValue });
 					}
 				}
 			});
+
+			// Commit first-day baselines only at the workout boundary so multiple occurrences of the same
+			// exercise inside one workout (e.g. after merging) never compare against each other.
+			for (const update of workoutFirstDayUpdates) {
+				const recordType = BEST_FIELD_TO_RECORD_TYPE[update.field];
+				const hasVisibleMedalToday = dayCandidates.get(update.key)?.itemsByType.has(recordType) ?? false;
+				if (hasVisibleMedalToday) continue;
+				const nextFirstDay = firstDayBestsByExercise.get(update.key) ?? {};
+				nextFirstDay[update.field] = updateBest(nextFirstDay[update.field], update.rawValue, at, dayKey);
+				firstDayBestsByExercise.set(update.key, nextFirstDay);
+			}
 		}
 
 		for (const [key, candidate] of dayCandidates) {

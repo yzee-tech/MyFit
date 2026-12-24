@@ -4,10 +4,19 @@
  *
  * Kept free of Svelte runes and `$app` imports so unit tests can import it directly.
  */
+import { isValidDistanceMeters, isValidTimeSeconds } from './distanceUnits';
 import { isCardioMeasure } from './measure';
 import type { DistanceUnit, ExerciseMeasure } from './prismaEnums';
 import { isLevelUnit } from './weightUnits';
 import { convertExerciseDistances, convertExerciseLoads, type WorkoutExerciseInProgress } from './workoutUtils';
+
+export const INT4_MIN = -2_147_483_648;
+export const INT4_MAX = 2_147_483_647;
+
+/** Shared Postgres INT4 integer check used by set entry, live preview, projection, and Save */
+export function isValidInt4(value: unknown): value is number {
+	return typeof value === 'number' && Number.isInteger(value) && value >= INT4_MIN && value <= INT4_MAX;
+}
 
 export type DraftExerciseMeasureInfo = {
 	measure: ExerciseMeasure;
@@ -93,8 +102,9 @@ export function projectExerciseForSave(
 		inCanonical.sets.forEach((rawSet, uiSetIndex) => {
 			if (!rawSet.completed || rawSet.skipped) return;
 			if (cardio) {
-				if (rawSet.timeSeconds === undefined) return;
-				if (measure === 'DistanceTime' && rawSet.distance === undefined) return;
+				if (!isValidTimeSeconds(rawSet.timeSeconds)) return;
+				if (measure === 'DistanceTime' && !isValidDistanceMeters(rawSet.distance)) return;
+				if (levels && (typeof rawSet.load !== 'number' || !Number.isFinite(rawSet.load))) return;
 				previewSets.push({
 					reps: 0,
 					load: levels ? (rawSet.load ?? 0) : 0,
@@ -107,10 +117,19 @@ export function projectExerciseForSave(
 				});
 				return;
 			}
-			if (rawSet.reps === undefined || rawSet.load === undefined || rawSet.RIR === undefined) return;
+			if (
+				!isValidInt4(rawSet.reps) ||
+				!isValidInt4(rawSet.RIR) ||
+				typeof rawSet.load !== 'number' ||
+				!Number.isFinite(rawSet.load)
+			) {
+				return;
+			}
 			const miniSets = rawSet.miniSets.flatMap((ms) => {
 				if (!ms.completed) return [];
-				if (ms.reps === undefined || ms.load === undefined || ms.RIR === undefined) return [];
+				if (!isValidInt4(ms.reps) || !isValidInt4(ms.RIR) || typeof ms.load !== 'number' || !Number.isFinite(ms.load)) {
+					return [];
+				}
 				return [{ reps: ms.reps, load: ms.load, RIR: ms.RIR }];
 			});
 			previewSets.push({
@@ -154,6 +173,17 @@ export function projectExerciseForSave(
 		if (rest.reps === undefined || rest.load === undefined || rest.RIR === undefined) {
 			throw new Error('Rep, Load, or RIR is undefined');
 		}
+		if (!rest.skipped && !cardio) {
+			if (!isValidInt4(rest.reps)) {
+				throw new Error(`${ex.name}, set ${rest.setIndex + 1}: reps must be a whole number`);
+			}
+			if (!isValidInt4(rest.RIR)) {
+				throw new Error(`${ex.name}, set ${rest.setIndex + 1}: RIR must be a whole number`);
+			}
+			if (!Number.isFinite(rest.load)) {
+				throw new Error(`${ex.name}, set ${rest.setIndex + 1}: load must be a valid number`);
+			}
+		}
 		return {
 			...rest,
 			reps: rest.reps as number,
@@ -168,6 +198,17 @@ export function projectExerciseForSave(
 			if (inCanonical.sets[setIndex].skipped) [miniSet.reps, miniSet.load, miniSet.RIR] = [0, 0, 0];
 			if (miniSet.reps === undefined || miniSet.load === undefined || miniSet.RIR === undefined) {
 				throw new Error('Rep, Load, or RIR is undefined');
+			}
+			if (!inCanonical.sets[setIndex].skipped) {
+				if (!isValidInt4(miniSet.reps)) {
+					throw new Error(`${ex.name}, set ${setIndex + 1} mini-set ${miniSetIndex + 1}: reps must be a whole number`);
+				}
+				if (!isValidInt4(miniSet.RIR)) {
+					throw new Error(`${ex.name}, set ${setIndex + 1} mini-set ${miniSetIndex + 1}: RIR must be a whole number`);
+				}
+				if (!Number.isFinite(miniSet.load)) {
+					throw new Error(`${ex.name}, set ${setIndex + 1} mini-set ${miniSetIndex + 1}: load must be a valid number`);
+				}
 			}
 			return {
 				...miniSet,

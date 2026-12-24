@@ -406,3 +406,83 @@ test('archived lookup, legacy null isolation, independent clientWorkoutSaved, fu
 		.flatMap((e) => e.sets.map((s) => s.load));
 	expect(twinLoads).toEqual([60]);
 });
+
+test('single saved workout with merged KG (5 reps) and LEVEL (8 reps) occurrences awards no PR on Profile or Dashboard', async () => {
+	const { userId, caller } = await makeUser('KG');
+	const merged = await prisma.exercise.create({
+		data: { userId, name: 'Merged cable row', targetMuscleGroup: 'Lats' }
+	});
+
+	await logWorkout(userId, daysAgo(1, 10), [
+		{
+			exerciseId: merged.id,
+			name: merged.name,
+			targetMuscleGroup: 'Lats',
+			weightUnit: 'KG',
+			sets: [{ load: 50, reps: 5, RIR: 1 }]
+		},
+		{
+			exerciseId: merged.id,
+			name: merged.name,
+			targetMuscleGroup: 'Lats',
+			weightUnit: 'LEVEL',
+			sets: [{ load: 4, reps: 8, RIR: 0 }]
+		}
+	]);
+
+	const profile = await caller.stats.profileRecords({ timeZone: 'UTC' });
+	const profileMerged = profile.groups.flatMap((g) => g.exercises).find((e) => e.exerciseId === merged.id);
+	expect(profileMerged).toBeUndefined();
+
+	const anchor = new Date(Date.now() + 60_000);
+	const dash = await caller.stats.personalRecords({
+		from: personalRecordsWindow(anchor).from,
+		to: personalRecordsWindow(anchor).to,
+		utcOffsetMinutes: 0,
+		days: personalRecordsDays(anchor)
+	});
+	const dashMerged = dash.rows.find((r) => r.kind === 'exercise' && r.exerciseKey === `id:${merged.id}`);
+	expect(dashMerged).toBeUndefined();
+});
+
+test('workouts.create rejects INT4 overflow on set reps and mini-set RIR with BAD_REQUEST instead of 500', async () => {
+	const { userId, caller } = await makeUser('KG');
+	const makeInput = (reps: number, miniRir: number) => ({
+		clientId: createId(),
+		timeZone: 'UTC',
+		workoutData: {
+			startedAt: new Date(Date.now() - 60_000),
+			endedAt: new Date(),
+			userBodyweight: 80,
+			routineName: null,
+			countsForProgression: true
+		},
+		workoutExercises: [
+			{
+				exerciseIndex: 0,
+				name: 'Overflow bench',
+				targetMuscleGroup: 'Chest' as const,
+				customMuscleGroup: null,
+				bodyweightFraction: null,
+				setType: 'Drop' as const,
+				repRangeStart: 5,
+				repRangeEnd: 10,
+				weightUnit: 'KG' as const
+			}
+		],
+		workoutExercisesSets: [[{ setIndex: 0, reps, load: 110, RIR: 1, skipped: false }]],
+		workoutExercisesMiniSets: [[[{ miniSetIndex: 0, reps: 3, load: 80, RIR: miniRir }]]]
+	});
+
+	await expect(caller.workouts.create(makeInput(2_147_483_648, 0))).rejects.toMatchObject({
+		code: 'BAD_REQUEST',
+		message: 'Overflow bench, set 1: reps must be a whole number'
+	});
+	await expect(caller.workouts.create(makeInput(5, 2_147_483_648))).rejects.toMatchObject({
+		code: 'BAD_REQUEST',
+		message: 'Overflow bench, set 1 mini-set 1: RIR must be a whole number'
+	});
+
+	const count = await prisma.workout.count({ where: { userId } });
+	expect(count).toBe(0);
+});

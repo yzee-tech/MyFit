@@ -927,3 +927,87 @@ test('midnight and DST transition (America/New_York spring-forward) match comput
 		}
 	});
 });
+
+test('single workout with two occurrences of the same exerciseId (merged KG + LEVEL) creates no fake first-ever PR', () => {
+	const dayKeyOf = dayKeyInTimeZone('UTC');
+	const w1 = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 10, 0)), [
+		{ exerciseId: 'merged-1', name: 'Row', weightUnit: 'KG', sets: [makeSet(50, 5, 1)] },
+		{ exerciseId: 'merged-1', name: 'Row', weightUnit: 'LEVEL', sets: [makeSet(3, 8, 0)] }
+	]);
+
+	// Single saved workout: zero records (never 8 reps vs 5 reps)
+	expect(walkExercisePersonalRecords([w1], WINDOW, { dayKeyOf })).toHaveLength(0);
+	expect(computePersonalRecords([w1], WINDOW, { dayKeyOf }).rows).toHaveLength(0);
+
+	// Second workout on the same day with 7 reps stays quiet against workout 1's max (8 reps)
+	const w2Quiet = makeWorkout('w2-quiet', new Date(Date.UTC(2026, 11, 2, 14, 0)), [
+		{ exerciseId: 'merged-1', name: 'Row', weightUnit: 'KG', sets: [makeSet(50, 7, 1)] }
+	]);
+	const quietRows = walkExercisePersonalRecords([w1, w2Quiet], WINDOW, { dayKeyOf });
+	expect(quietRows.flatMap((r) => r.items).find((i) => i.type === 'sessionReps')).toBeUndefined();
+
+	// Second workout on the same day with 10 reps earns sessionReps: 10 vs prevValue: 8
+	const w2Win = makeWorkout('w2-win', new Date(Date.UTC(2026, 11, 2, 14, 0)), [
+		{ exerciseId: 'merged-1', name: 'Row', weightUnit: 'KG', sets: [makeSet(50, 10, 1)] }
+	]);
+	const winRows = walkExercisePersonalRecords([w1, w2Win], WINDOW, { dayKeyOf });
+	expect(winRows[0]?.items.find((i) => i.type === 'sessionReps')).toMatchObject({
+		type: 'sessionReps',
+		value: 10,
+		prevValue: 8,
+		prevDayKey: '2026-12-02'
+	});
+
+	// Duplicate occurrences in workout #2 on Day 1 (105 then 110 vs workout #1's 100) still attribute provenance to occurrence 1
+	const d1W1 = makeWorkout('d1-w1', new Date(Date.UTC(2026, 11, 2, 9, 0)), [
+		{ exerciseId: 'ex-dup', name: 'Press', sets: [makeSet(100, 5, 1)] }
+	]);
+	const d1W2 = makeWorkout('d1-w2', new Date(Date.UTC(2026, 11, 2, 12, 0)), [
+		{ exerciseId: 'ex-dup', name: 'Press', sets: [makeSet(105, 5, 1)] },
+		{ exerciseId: 'ex-dup', name: 'Press', sets: [makeSet(110, 5, 1)] }
+	]);
+	const dupRows = walkExercisePersonalRecords([d1W1, d1W2], WINDOW, { dayKeyOf });
+	expect(dupRows[0]?.items.find((i) => i.type === 'weight')).toMatchObject({
+		valueKg: 110,
+		prevValueKg: 100
+	});
+	expect(dupRows[0]?.provenanceByType.weight).toEqual({
+		workoutId: 'd1-w2',
+		exerciseIndex: 1,
+		setIndex: 0
+	});
+});
+
+test('projectExerciseForSave rejects fractional and out-of-range INT4 reps/RIR in preview and save modes', () => {
+	const base = (reps: number, RIR: number, miniSets: WorkoutExerciseInProgress['sets'][number]['miniSets'] = []) =>
+		makeDraftExercise('Bench', [{ reps, load: 110, RIR, skipped: false, completed: true, miniSets }]);
+
+	// Fractional reps, fractional RIR, and INT4 overflow are excluded from preview and throw on save
+	for (const [label, ex, expectedMsg] of [
+		['fractional reps', base(5.5, 1), /Bench, set 1: reps must be a whole number/],
+		['fractional RIR', base(5, 1.5), /Bench, set 1: RIR must be a whole number/],
+		['INT4 overflow reps', base(2_147_483_648, 1), /Bench, set 1: reps must be a whole number/],
+		['INT4 overflow RIR', base(5, 2_147_483_648), /Bench, set 1: RIR must be a whole number/]
+	] as const) {
+		expect(projectExerciseForSave(ex, { measure: 'Reps', distanceUnit: null }, 0, 'preview').sets, label).toHaveLength(
+			0
+		);
+		expect(() => projectExerciseForSave(ex, { measure: 'Reps', distanceUnit: null }, 0, 'save'), label).toThrow(
+			expectedMsg
+		);
+	}
+
+	// Invalid mini-set is excluded from preview while valid parent survives; save throws identifying mini-set
+	const withBadMini = base(5, 1, [{ reps: 3.5, load: 80, RIR: 0, completed: true }]);
+	const previewMini = projectExerciseForSave(withBadMini, { measure: 'Reps', distanceUnit: null }, 0, 'preview');
+	expect(previewMini.sets).toHaveLength(1);
+	expect(previewMini.sets[0].miniSets).toHaveLength(0);
+	expect(() => projectExerciseForSave(withBadMini, { measure: 'Reps', distanceUnit: null }, 0, 'save')).toThrow(
+		/Bench, set 1 mini-set 1: reps must be a whole number/
+	);
+
+	const withOverflowMiniRir = base(5, 1, [{ reps: 3, load: 80, RIR: 2_147_483_648, completed: true }]);
+	expect(() => projectExerciseForSave(withOverflowMiniRir, { measure: 'Reps', distanceUnit: null }, 0, 'save')).toThrow(
+		/Bench, set 1 mini-set 1: RIR must be a whole number/
+	);
+});

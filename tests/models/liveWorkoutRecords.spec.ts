@@ -917,3 +917,118 @@ test('narrow-phone (320px & 390px) light and dark mode have no horizontal overfl
 		await page.evaluate(() => localStorage.removeItem('workoutRunes'));
 	}
 });
+
+test('legacy PR #111 draft with liveSessionId and liveRecordState.announced migrates quietly on reload without re-announcing', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [{ name: 'Legacy bench', targetMuscleGroup: 'Chest' }]);
+	const bench = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Legacy bench' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: bench.id, name: bench.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Legacy bench']));
+	await fillAndTickSet(page, 'Legacy bench', 1, '105', '5', '1');
+	await expect(page.getByTestId('Legacy bench-set-1-medal')).toBeVisible();
+
+	const legacyKeys = ['1rm', 'weight', 'setVolume', 'sessionVolume'].map((t) => `Legacy bench\u0000${t}`);
+	await page.evaluate(
+		({ userId, keys }) => {
+			const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+			if (raw?.workoutData) delete raw.workoutData.clientId;
+			delete raw.liveRecordAnnounced;
+			raw.liveSessionId = 'legacy-session-1';
+			raw.liveRecordState = {
+				workoutKey: `${userId}|legacy-session-1`,
+				baselineScopeKey: 'old-scope',
+				homeWeightUnit: 'KG',
+				assistanceWeightSetIds: [],
+				baselines: [],
+				announced: keys
+			};
+			localStorage.setItem('workoutRunes', JSON.stringify(raw));
+		},
+		{ userId: userData.userId, keys: legacyKeys }
+	);
+
+	await waitForRecordBests(page, () => page.reload());
+	await expect(page.getByTestId('Legacy bench-set-1-medal')).toBeVisible();
+	await expect(page.getByTestId('Legacy bench-pr-alert')).toHaveCount(0);
+	await expect(page.getByTestId('pr-live-region')).toHaveText('');
+
+	const migrated = await page.evaluate(() => JSON.parse(localStorage.getItem('workoutRunes') ?? 'null'));
+	expect(typeof migrated?.workoutData?.clientId).toBe('string');
+	expect(migrated?.liveSessionId).toBeUndefined();
+	expect(migrated?.liveRecordState).toBeUndefined();
+	expect(migrated?.liveRecordAnnounced).toEqual({
+		userId: userData.userId,
+		clientId: migrated.workoutData.clientId,
+		keys: legacyKeys
+	});
+});
+
+test('fractional and INT4-overflow reps/RIR cannot tick, identify the field, advertise no medals, and never queue on outbox', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [{ name: 'Checked bench', targetMuscleGroup: 'Chest' }]);
+	const bench = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Checked bench' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: bench.id, name: bench.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Checked bench']));
+
+	// 1. Fractional reps (5.5) -> refused, identifies reps, no medal/alert/announcement
+	await page.locator('[id="Checked\\ bench-set-1-load"]').fill('110');
+	await page.locator('[id="Checked\\ bench-set-1-reps"]').fill('5.5');
+	await page.locator('[id="Checked\\ bench-set-1-RIR"]').fill('1');
+	await page.getByTestId('Checked bench-set-1-action').click();
+	await expect(page.getByTestId('Checked bench-set-1-action')).toHaveAttribute('aria-checked', 'false');
+	await expect(page.locator('[id="Checked\\ bench-set-1-reps"]')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByTestId('Checked bench-missing')).toContainText('reps');
+	await expect(page.getByTestId('Checked bench-set-1-medal')).toHaveCount(0);
+	await expect(page.getByTestId('Checked bench-pr-alert')).toHaveCount(0);
+	await expect(page.getByTestId('pr-live-region')).toHaveText('');
+
+	// 2. Fractional RIR (1.5) -> refused, identifies RIR, no medal
+	await page.locator('[id="Checked\\ bench-set-1-reps"]').fill('5');
+	await page.locator('[id="Checked\\ bench-set-1-RIR"]').fill('1.5');
+	await page.getByTestId('Checked bench-set-1-action').click();
+	await expect(page.getByTestId('Checked bench-set-1-action')).toHaveAttribute('aria-checked', 'false');
+	await expect(page.locator('[id="Checked\\ bench-set-1-RIR"]')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByTestId('Checked bench-missing')).toContainText('RIR');
+	await expect(page.getByTestId('Checked bench-set-1-medal')).toHaveCount(0);
+
+	// 3. Out-of-range INT4 reps (2147483648) -> refused, identifies reps, no medal
+	await page.locator('[id="Checked\\ bench-set-1-reps"]').fill('2147483648');
+	await page.locator('[id="Checked\\ bench-set-1-RIR"]').fill('1');
+	await page.getByTestId('Checked bench-set-1-action').click();
+	await expect(page.getByTestId('Checked bench-set-1-action')).toHaveAttribute('aria-checked', 'false');
+	await expect(page.locator('[id="Checked\\ bench-set-1-reps"]')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByTestId('Checked bench-missing')).toContainText('reps');
+	await expect(page.getByTestId('Checked bench-set-1-medal')).toHaveCount(0);
+
+	// 4. Already-ticked draft with INT4 overflow injected into storage -> Finish shows 0 claims, Save fails cleanly, outbox stays empty
+	await page.evaluate(() => {
+		const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+		if (raw?.workoutExercises?.[0]?.sets?.[0]) {
+			raw.workoutExercises[0].sets[0].load = 110;
+			raw.workoutExercises[0].sets[0].reps = 2147483648;
+			raw.workoutExercises[0].sets[0].RIR = 1;
+			raw.workoutExercises[0].sets[0].completed = true;
+		}
+		localStorage.setItem('workoutRunes', JSON.stringify(raw));
+	});
+	await waitForRecordBests(page, () => page.goto('/workouts/manage/overview'));
+	await expect(page.getByTestId('finish-records-summary')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('Checked bench, set 1: reps must be a whole number')).toBeVisible();
+	const outbox = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '[]'), OUTBOX_KEY);
+	expect(outbox).toEqual([]);
+	const savedCount = await prisma.workout.count({ where: { userId: userData.userId } });
+	expect(savedCount).toBe(1);
+});

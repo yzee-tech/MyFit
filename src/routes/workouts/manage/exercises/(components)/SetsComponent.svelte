@@ -43,6 +43,7 @@
 	import { liveRecords } from '../../liveRecords.svelte';
 	import RecordMedalIcon from '$lib/components/RecordMedalIcon.svelte';
 	import { formatPersonalRecordItem } from '$lib/utils/personalRecords';
+	import { isValidInt4 } from '$lib/utils/workoutSaveProjection';
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 
@@ -53,12 +54,23 @@
 		repsOnly?: boolean;
 	};
 	type WorkoutExerciseSet = WorkoutExerciseInProgress['sets'][number];
+	type WorkoutExerciseMiniSet = WorkoutExerciseSet['miniSets'][number];
 	let { exercise = $bindable(), exerciseIdx, repsOnly = false }: PropsType = $props();
 
 	// Sets someone tried to tick with a box still empty. The notes and outlines are worked out from these
 	// sets as they are now, so they follow a set when others are added or removed, and go once it's filled
-	type Missing = 'reps' | 'load' | 'level' | 'RIR' | 'time' | 'distance' | 'a distance under 1,000 km';
+	type Missing =
+		| 'reps'
+		| 'a whole number for reps'
+		| 'load'
+		| 'level'
+		| 'RIR'
+		| 'a whole number for RIR'
+		| 'time'
+		| 'distance'
+		| 'a distance under 1,000 km';
 	const triedToTick = new SvelteSet<WorkoutExerciseSet>();
+	const triedToTickMiniSet = new SvelteSet<WorkoutExerciseMiniSet>();
 
 	// Cardio: each set is an interval with a time (and a distance), and a level on a machine with levels.
 	// No reps, weight or RIR boxes: those are zero-filled when the set is ticked
@@ -83,10 +95,47 @@
 			triedToTick.has(set) && !set.completed && !set.skipped ? missingFields(set, idx) : []
 		)
 	);
-	let missingNotes = $derived(
-		missingBySet.flatMap((fields, idx) => (fields.length > 0 ? [`Set ${idx + 1}: enter ${fields.join(' and ')}`] : []))
+	let missingByMiniSet = $derived(
+		exercise.sets.map((set) =>
+			set.miniSets.map((ms) =>
+				triedToTickMiniSet.has(ms) && !ms.completed && !set.skipped ? miniSetMissingFields(ms) : []
+			)
+		)
 	);
-	const isMissing = (idx: number, field: Missing) => missingBySet[idx]?.includes(field) ?? false;
+	let missingNotes = $derived([
+		...missingBySet.flatMap((fields, idx) =>
+			fields.length > 0 ? [`Set ${idx + 1}: enter ${fields.join(' and ')}`] : []
+		),
+		...missingByMiniSet.flatMap((miniLists, idx) =>
+			miniLists.flatMap((fields, miniIdx) =>
+				fields.length > 0 ? [`Set ${idx + 1} mini-set ${miniIdx + 1}: enter ${fields.join(' and ')}`] : []
+			)
+		)
+	]);
+	const isMissing = (idx: number, field: Missing) => {
+		const list = missingBySet[idx];
+		if (!list) return false;
+		if (field === 'reps') return list.includes('reps') || list.includes('a whole number for reps');
+		if (field === 'RIR') return list.includes('RIR') || list.includes('a whole number for RIR');
+		return list.includes(field);
+	};
+	const isMiniSetMissing = (idx: number, miniIdx: number, field: 'load' | 'reps' | 'RIR') => {
+		const list = missingByMiniSet[idx]?.[miniIdx];
+		if (!list) return false;
+		if (field === 'reps') return list.includes('reps') || list.includes('a whole number for reps');
+		if (field === 'RIR') return list.includes('RIR') || list.includes('a whole number for RIR');
+		return list.includes(field);
+	};
+
+	function miniSetMissingFields(miniSet: WorkoutExerciseMiniSet): Missing[] {
+		const fields: Missing[] = [];
+		if (typeof miniSet.reps !== 'number') fields.push('reps');
+		else if (!isValidInt4(miniSet.reps)) fields.push('a whole number for reps');
+		if (!repsOnly && (typeof miniSet.load !== 'number' || !Number.isFinite(miniSet.load))) fields.push('load');
+		if (typeof miniSet.RIR !== 'number') fields.push('RIR');
+		else if (!isValidInt4(miniSet.RIR)) fields.push('a whole number for RIR');
+		return fields;
+	}
 
 	/** The boxes a set still needs before it can be ticked */
 	function missingFields(set: WorkoutExerciseSet, idx: number): Missing[] {
@@ -102,9 +151,17 @@
 			return fields;
 		}
 		if (typeof set.reps !== 'number') fields.push('reps');
+		else if (!isValidInt4(set.reps)) fields.push('a whole number for reps');
 		const loadSet = isSameLoadExercise ? exercise.sets[0] : set;
-		if (!repsOnly && typeof loadSet?.load !== 'number' && (idx === 0 || !isSameLoadExercise)) fields.push('load');
+		if (
+			!repsOnly &&
+			(typeof loadSet?.load !== 'number' || !Number.isFinite(loadSet.load)) &&
+			(idx === 0 || !isSameLoadExercise)
+		) {
+			fields.push('load');
+		}
 		if (typeof set.RIR !== 'number') fields.push('RIR');
+		else if (!isValidInt4(set.RIR)) fields.push('a whole number for RIR');
 		return fields;
 	}
 
@@ -254,9 +311,14 @@
 		if (exercise.setType === 'MyorepMatchDown') miniSet.load = set.load;
 		if (exercise.setType === 'MyorepMatch') miniSet.load = exercise.sets[0].load;
 		if (repsOnly) miniSet.load = 0;
-		// Its numbers first, like a set
-		if (!miniSet.completed && [miniSet.reps, miniSet.load, miniSet.RIR].some((value) => typeof value !== 'number'))
-			return;
+		// Its numbers first, like a set (whole numbers within INT4 for reps and RIR)
+		if (!miniSet.completed) {
+			if (miniSetMissingFields(miniSet).length > 0) {
+				triedToTickMiniSet.add(miniSet);
+				return;
+			}
+			triedToTickMiniSet.delete(miniSet);
+		}
 		miniSet.completed = !miniSet.completed;
 		if (miniSet.completed) workoutRunes.markActivity();
 		workoutRunes.workoutExercises = workoutRunes.workoutExercises;
@@ -928,6 +990,7 @@
 					disabled={set.completed}
 					min={1}
 					placeholder={suggestionHint(set, 'reps')}
+					step={1}
 					type="number"
 					value={shownValue(set, 'reps')}
 				/>
@@ -940,6 +1003,7 @@
 					oninput={(e) => changed(e, set, idx, 'RIR')}
 					disabled={set.completed}
 					placeholder={suggestionHint(set, 'RIR')}
+					step={1}
 					type="number"
 					value={shownValue(set, 'RIR')}
 				/>
@@ -1078,7 +1142,8 @@
 							{@const expectedLoad = getMiniSetLoad(idx, miniIdx)}
 							<Input
 								id="{exercise.name}-set-{idx + 1}-mini-set-{miniIdx + 1}-load"
-								class={boxClass}
+								class="{boxClass} {isMiniSetMissing(idx, miniIdx, 'load') ? 'border-destructive' : ''}"
+								aria-invalid={isMiniSetMissing(idx, miniIdx, 'load')}
 								disabled={miniSet.completed}
 								min={exercise.bodyweightFraction ? undefined : 0}
 								placeholder={expectedLoad === undefined ? expectedLoad : expectedLoad.toString()}
@@ -1091,20 +1156,24 @@
 						{/if}
 						<Input
 							id="{exercise.name}-set-{idx + 1}-mini-set-{miniIdx + 1}-reps"
-							class={boxClass}
+							class="{boxClass} {isMiniSetMissing(idx, miniIdx, 'reps') ? 'border-destructive' : ''}"
+							aria-invalid={isMiniSetMissing(idx, miniIdx, 'reps')}
 							disabled={miniSet.completed}
 							min={1}
 							oninput={miniSetTyped}
 							required
+							step={1}
 							type="number"
 							bind:value={miniSet.reps}
 						/>
 						<Input
 							id="{exercise.name}-set-{idx + 1}-mini-set-{miniIdx + 1}-RIR"
-							class={boxClass}
+							class="{boxClass} {isMiniSetMissing(idx, miniIdx, 'RIR') ? 'border-destructive' : ''}"
+							aria-invalid={isMiniSetMissing(idx, miniIdx, 'RIR')}
 							disabled={miniSet.completed}
 							oninput={miniSetTyped}
 							required
+							step={1}
 							type="number"
 							bind:value={miniSet.RIR}
 						/>

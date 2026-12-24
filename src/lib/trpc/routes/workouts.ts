@@ -5,6 +5,7 @@ import { exerciseCopy, linkToExercise, resolveExercises } from '$lib/server/exer
 import { routineSetCount } from '$lib/utils/routineSets';
 import { isValidDistanceMeters, isValidTimeSeconds } from '$lib/utils/distanceUnits';
 import { isCardioMeasure, measureOfSets } from '$lib/utils/measure';
+import { isValidInt4 } from '$lib/utils/workoutSaveProjection';
 import {
 	comparablePerformances,
 	convertExerciseLoads,
@@ -146,26 +147,65 @@ async function assertSetsMatchMeasures(userId: string, input: z.infer<typeof cre
 		if (measure !== 'Reps' && input.workoutExercisesMiniSets[exerciseIdx]?.some((miniSets) => miniSets.length > 0)) {
 			throw new TRPCError({ code: 'BAD_REQUEST', message: `${exercise.name}: an interval has no mini-sets` });
 		}
-		for (const set of sets) {
+		sets.forEach((set, setIdx) => {
+			if (!isValidInt4(set.reps)) {
+				throw new TRPCError({
+					code: 'BAD_REQUEST',
+					message: `${exercise.name}, set ${setIdx + 1}: reps must be a whole number`
+				});
+			}
+			if (!isValidInt4(set.RIR)) {
+				throw new TRPCError({
+					code: 'BAD_REQUEST',
+					message: `${exercise.name}, set ${setIdx + 1}: RIR must be a whole number`
+				});
+			}
+			if (!Number.isFinite(set.load)) {
+				throw new TRPCError({
+					code: 'BAD_REQUEST',
+					message: `${exercise.name}, set ${setIdx + 1}: load must be a valid number`
+				});
+			}
+			const miniSets = input.workoutExercisesMiniSets[exerciseIdx]?.[setIdx] ?? [];
+			miniSets.forEach((miniSet, miniIdx) => {
+				if (!isValidInt4(miniSet.reps)) {
+					throw new TRPCError({
+						code: 'BAD_REQUEST',
+						message: `${exercise.name}, set ${setIdx + 1} mini-set ${miniIdx + 1}: reps must be a whole number`
+					});
+				}
+				if (!isValidInt4(miniSet.RIR)) {
+					throw new TRPCError({
+						code: 'BAD_REQUEST',
+						message: `${exercise.name}, set ${setIdx + 1} mini-set ${miniIdx + 1}: RIR must be a whole number`
+					});
+				}
+				if (!Number.isFinite(miniSet.load)) {
+					throw new TRPCError({
+						code: 'BAD_REQUEST',
+						message: `${exercise.name}, set ${setIdx + 1} mini-set ${miniIdx + 1}: load must be a valid number`
+					});
+				}
+			});
 			if (set.timeSeconds != null && !isValidTimeSeconds(set.timeSeconds)) {
 				throw new TRPCError({ code: 'BAD_REQUEST', message: `${exercise.name}: a set's time is out of range` });
 			}
 			if (set.distanceMeters != null && !isValidDistanceMeters(set.distanceMeters)) {
 				throw new TRPCError({ code: 'BAD_REQUEST', message: `${exercise.name}: a set's distance is out of range` });
 			}
-			if (set.skipped) continue;
+			if (set.skipped) return;
 			if (measure === 'Reps') {
 				if (set.timeSeconds != null || set.distanceMeters != null) {
 					throw new TRPCError({ code: 'BAD_REQUEST', message: `${exercise.name} is measured in reps` });
 				}
-				continue;
+				return;
 			}
 			const missingTime = set.timeSeconds == null;
 			const missingDistance = measure === 'DistanceTime' ? set.distanceMeters == null : set.distanceMeters != null;
 			if (missingTime || missingDistance) {
 				throw new TRPCError({ code: 'PRECONDITION_FAILED', message: APP_UPDATED_MESSAGE });
 			}
-		}
+		});
 	});
 }
 
