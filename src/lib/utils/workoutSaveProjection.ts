@@ -6,16 +6,52 @@
  */
 import { isValidDistanceMeters, isValidTimeSeconds } from './distanceUnits';
 import { isCardioMeasure } from './measure';
-import type { DistanceUnit, ExerciseMeasure } from './prismaEnums';
-import { isLevelUnit } from './weightUnits';
+import type { DistanceUnit, ExerciseMeasure, WeightUnit } from './prismaEnums';
+import { fromKg, isLevelUnit, toKg } from './weightUnits';
 import { convertExerciseDistances, convertExerciseLoads, type WorkoutExerciseInProgress } from './workoutUtils';
 
 export const INT4_MIN = -2_147_483_648;
 export const INT4_MAX = 2_147_483_647;
 
+export const MAX_LOAD_KG = 10_000;
+export const MAX_LOAD_LB = Math.floor(fromKg(MAX_LOAD_KG, 'LB'));
+export const MAX_LEVEL = 10_000;
+
 /** Shared Postgres INT4 integer check used by set entry, live preview, projection, and Save */
 export function isValidInt4(value: unknown): value is number {
 	return typeof value === 'number' && Number.isInteger(value) && value >= INT4_MIN && value <= INT4_MAX;
+}
+
+export function isValidLoadKg(value: unknown): value is number {
+	return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= MAX_LOAD_KG;
+}
+
+export function isValidLevel(value: unknown): value is number {
+	return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= MAX_LEVEL;
+}
+
+/** Validates a canonical stored load (kg for KG/LB exercises, level number for LEVEL machines) */
+export function isValidCanonicalLoad(value: unknown, weightUnit: WeightUnit | null | undefined): value is number {
+	return isLevelUnit(weightUnit) ? isValidLevel(value) : isValidLoadKg(value);
+}
+
+/** Validates a load as typed in the exercise's display unit (converts LB to kg before checking MAX_LOAD_KG) */
+export function isValidDisplayLoad(value: unknown, weightUnit: WeightUnit | null | undefined): value is number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+	if (isLevelUnit(weightUnit)) return Math.abs(value) <= MAX_LEVEL;
+	return Math.abs(toKg(value, weightUnit ?? 'KG')) <= MAX_LOAD_KG;
+}
+
+export function loadLimitPhrase(weightUnit: WeightUnit | null | undefined): string {
+	if (isLevelUnit(weightUnit)) return `a level of at most ${MAX_LEVEL.toLocaleString('en-US')}`;
+	if (weightUnit === 'LB') return `a load of at most ${MAX_LOAD_LB.toLocaleString('en-US')} lb`;
+	return `a load of at most ${MAX_LOAD_KG.toLocaleString('en-US')} kg`;
+}
+
+export function loadErrorMessage(prefix: string, weightUnit: WeightUnit | null | undefined): string {
+	if (isLevelUnit(weightUnit)) return `${prefix}: level must be at most ${MAX_LEVEL.toLocaleString('en-US')}`;
+	if (weightUnit === 'LB') return `${prefix}: load must be at most ${MAX_LOAD_LB.toLocaleString('en-US')} lb`;
+	return `${prefix}: load must be at most ${MAX_LOAD_KG.toLocaleString('en-US')} kg`;
 }
 
 export type DraftExerciseMeasureInfo = {
@@ -104,7 +140,7 @@ export function projectExerciseForSave(
 			if (cardio) {
 				if (!isValidTimeSeconds(rawSet.timeSeconds)) return;
 				if (measure === 'DistanceTime' && !isValidDistanceMeters(rawSet.distance)) return;
-				if (levels && (typeof rawSet.load !== 'number' || !Number.isFinite(rawSet.load))) return;
+				if (levels && !isValidCanonicalLoad(rawSet.load, ex.weightUnit)) return;
 				previewSets.push({
 					reps: 0,
 					load: levels ? (rawSet.load ?? 0) : 0,
@@ -117,17 +153,12 @@ export function projectExerciseForSave(
 				});
 				return;
 			}
-			if (
-				!isValidInt4(rawSet.reps) ||
-				!isValidInt4(rawSet.RIR) ||
-				typeof rawSet.load !== 'number' ||
-				!Number.isFinite(rawSet.load)
-			) {
+			if (!isValidInt4(rawSet.reps) || !isValidInt4(rawSet.RIR) || !isValidCanonicalLoad(rawSet.load, ex.weightUnit)) {
 				return;
 			}
 			const miniSets = rawSet.miniSets.flatMap((ms) => {
 				if (!ms.completed) return [];
-				if (!isValidInt4(ms.reps) || !isValidInt4(ms.RIR) || typeof ms.load !== 'number' || !Number.isFinite(ms.load)) {
+				if (!isValidInt4(ms.reps) || !isValidInt4(ms.RIR) || !isValidCanonicalLoad(ms.load, ex.weightUnit)) {
 					return [];
 				}
 				return [{ reps: ms.reps, load: ms.load, RIR: ms.RIR }];
@@ -183,6 +214,16 @@ export function projectExerciseForSave(
 			if (!Number.isFinite(rest.load)) {
 				throw new Error(`${ex.name}, set ${rest.setIndex + 1}: load must be a valid number`);
 			}
+			if (!isValidCanonicalLoad(rest.load, ex.weightUnit)) {
+				throw new Error(loadErrorMessage(`${ex.name}, set ${rest.setIndex + 1}`, ex.weightUnit));
+			}
+		} else if (!rest.skipped && cardio && levels) {
+			if (!Number.isFinite(rest.load)) {
+				throw new Error(`${ex.name}, set ${rest.setIndex + 1}: level must be a valid number`);
+			}
+			if (!isValidCanonicalLoad(rest.load, ex.weightUnit)) {
+				throw new Error(loadErrorMessage(`${ex.name}, set ${rest.setIndex + 1}`, ex.weightUnit));
+			}
 		}
 		return {
 			...rest,
@@ -208,6 +249,11 @@ export function projectExerciseForSave(
 				}
 				if (!Number.isFinite(miniSet.load)) {
 					throw new Error(`${ex.name}, set ${setIndex + 1} mini-set ${miniSetIndex + 1}: load must be a valid number`);
+				}
+				if (!isValidCanonicalLoad(miniSet.load, ex.weightUnit)) {
+					throw new Error(
+						loadErrorMessage(`${ex.name}, set ${setIndex + 1} mini-set ${miniSetIndex + 1}`, ex.weightUnit)
+					);
 				}
 			}
 			return {
@@ -248,25 +294,15 @@ export function hasInvalidTickedDraftSet(
 			if (cardio) {
 				if (!isValidTimeSeconds(rawSet.timeSeconds)) return true;
 				if (measure === 'DistanceTime' && !isValidDistanceMeters(rawSet.distance)) return true;
-				if (levels && (typeof rawSet.load !== 'number' || !Number.isFinite(rawSet.load))) return true;
+				if (levels && !isValidCanonicalLoad(rawSet.load, ex.weightUnit)) return true;
 				continue;
 			}
-			if (
-				!isValidInt4(rawSet.reps) ||
-				!isValidInt4(rawSet.RIR) ||
-				typeof rawSet.load !== 'number' ||
-				!Number.isFinite(rawSet.load)
-			) {
+			if (!isValidInt4(rawSet.reps) || !isValidInt4(rawSet.RIR) || !isValidCanonicalLoad(rawSet.load, ex.weightUnit)) {
 				return true;
 			}
 			for (const ms of rawSet.miniSets) {
 				if (ms.completed || ms.reps !== undefined || ms.RIR !== undefined || ms.load !== undefined) {
-					if (
-						!isValidInt4(ms.reps) ||
-						!isValidInt4(ms.RIR) ||
-						typeof ms.load !== 'number' ||
-						!Number.isFinite(ms.load)
-					) {
+					if (!isValidInt4(ms.reps) || !isValidInt4(ms.RIR) || !isValidCanonicalLoad(ms.load, ex.weightUnit)) {
 						return true;
 					}
 				}

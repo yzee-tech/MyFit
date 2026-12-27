@@ -199,79 +199,70 @@ function beats(next: number, prev: number): boolean {
 	return Number.isFinite(next) && next > prev + EPSILON;
 }
 
-/** Highest threshold in [10, 25, 50, 100, 150..500 by 50, 600+ by 100] crossed when moving from `before` to `after` */
-export function workoutMilestoneThresholdsCrossed(before: number, after: number): number | null {
-	if (after <= before) return null;
-	let highest: number | null = null;
-	for (const fixed of [10, 25, 50, 100]) {
-		if (before < fixed && after >= fixed) highest = fixed;
-	}
-	for (let t = 150; t <= 500 && t <= after; t += 50) {
-		if (before < t && after >= t) highest = t;
-	}
-	if (after >= 600) {
-		const top = Math.floor(after / 100) * 100;
-		if (top > before) highest = top;
-	}
-	return highest;
-}
-
-/** Highest threshold in [10k, 25k, 50k, 100k, 250k, 500k, 1M, then every 500k] crossed from `before` to `after` */
-export function volumeMilestoneThresholdsCrossed(before: number, after: number): number | null {
-	if (after <= before) return null;
-	let highest: number | null = null;
-	for (const fixed of [10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000]) {
-		if (before < fixed && after >= fixed) highest = fixed;
-	}
-	if (after >= 1_500_000) {
-		const top = Math.floor(after / 500_000) * 500_000;
-		if (top > before) highest = top;
-	}
-	return highest;
-}
-
-/** Highest threshold in [1k, 2.5k, 5k, 10k, 25k, 50k, 100k, then every 50k] crossed from `before` to `after` */
-export function repsMilestoneThresholdsCrossed(before: number, after: number): number | null {
-	if (after <= before) return null;
-	let highest: number | null = null;
-	for (const fixed of [1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000]) {
-		if (before < fixed && after >= fixed) highest = fixed;
-	}
-	if (after >= 150_000) {
-		const top = Math.floor(after / 50_000) * 50_000;
-		if (top > before) highest = top;
-	}
-	return highest;
-}
-
-// The ladders the crossing functions above climb, for the Profile's shelf. The lists must stay in step with them
-// (a test checks the highest rung at or below a total is what the crossing from nothing gives)
+// Single ladder definition shared by Dashboard crossing checks and Profile's shelf so both always pick the same rung.
 const LADDERS: Record<MilestoneType, { fixed: readonly number[]; tailFrom: number; step: number }> = {
 	workouts: { fixed: [10, 25, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500], tailFrom: 600, step: 100 },
 	volume: { fixed: [10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000], tailFrom: 1_500_000, step: 500_000 },
 	reps: { fixed: [1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000], tailFrom: 150_000, step: 50_000 }
 };
 
-/** Every milestone of a counter at or below `upTo`, lowest first */
-export function milestoneLadder(counter: MilestoneType, upTo: number): number[] {
+/** Highest milestone rung at or below `total`, computed in O(1) and safe for non-finite or beyond-safe-integer totals */
+export function latestMilestone(counter: MilestoneType, total: number): number | null {
+	if (!Number.isFinite(total) || total <= 0) return null;
 	const { fixed, tailFrom, step } = LADDERS[counter];
-	const rungs = fixed.filter((threshold) => threshold <= upTo);
-	for (let threshold = tailFrom; threshold <= upTo; threshold += step) rungs.push(threshold);
-	return rungs;
+	if (total < fixed[0]) return null;
+	if (total < tailFrom) {
+		let best: number | null = null;
+		for (const threshold of fixed) {
+			if (threshold <= total) best = threshold;
+		}
+		return best;
+	}
+	const maxSafe = Number.MAX_SAFE_INTEGER - step;
+	const capped = Math.min(total, maxSafe);
+	return tailFrom + Math.floor((capped - tailFrom) / step) * step;
 }
 
-/** The first milestone of a counter above `total` */
-export function nextMilestone(counter: MilestoneType, total: number): number {
+/** The first milestone of a counter above `total`, or `null` when non-finite or past the safe-integer range */
+export function nextMilestone(counter: MilestoneType, total: number): number | null {
+	if (!Number.isFinite(total)) return null;
 	const { fixed, tailFrom, step } = LADDERS[counter];
+	if (total < 0) return fixed[0];
 	const rung = fixed.find((threshold) => threshold > total);
 	if (rung !== undefined) return rung;
 	if (total < tailFrom) return tailFrom;
+	if (total >= Number.MAX_SAFE_INTEGER - step) return null;
 	return tailFrom + (Math.floor((total - tailFrom) / step) + 1) * step;
+}
+
+function highestMilestoneCrossed(counter: MilestoneType, before: number, after: number): number | null {
+	if (!Number.isFinite(before) || !Number.isFinite(after) || after <= before) return null;
+	const afterRung = latestMilestone(counter, after);
+	if (afterRung === null) return null;
+	const beforeRung = latestMilestone(counter, before);
+	return beforeRung === null || afterRung > beforeRung ? afterRung : null;
+}
+
+/** Highest threshold in [10, 25, 50, 100, 150..500 by 50, 600+ by 100] crossed when moving from `before` to `after` */
+export function workoutMilestoneThresholdsCrossed(before: number, after: number): number | null {
+	return highestMilestoneCrossed('workouts', before, after);
+}
+
+/** Highest threshold in [10k, 25k, 50k, 100k, 250k, 500k, 1M, then every 500k] crossed from `before` to `after` */
+export function volumeMilestoneThresholdsCrossed(before: number, after: number): number | null {
+	return highestMilestoneCrossed('volume', before, after);
+}
+
+/** Highest threshold in [1k, 2.5k, 5k, 10k, 25k, 50k, 100k, then every 50k] crossed from `before` to `after` */
+export function repsMilestoneThresholdsCrossed(before: number, after: number): number | null {
+	return highestMilestoneCrossed('reps', before, after);
 }
 
 /** A lifetime volume in the home unit, rounded the one way every milestone is judged */
 export function lifetimeVolumeInUnit(volumeKg: number, unit: WeightUnit): number {
-	return roundWeight(fromKg(volumeKg, isLevelUnit(unit) ? 'KG' : unit));
+	if (!Number.isFinite(volumeKg)) return 0;
+	const rounded = roundWeight(fromKg(volumeKg, isLevelUnit(unit) ? 'KG' : unit));
+	return Number.isFinite(rounded) ? rounded : 0;
 }
 
 export type BestEntry = { value: number; at: string; dayKey: string };
@@ -368,10 +359,11 @@ function workoutReps(workout: PersonalRecordWorkout): number {
 	for (const ex of workout.workoutExercises) {
 		for (const set of ex.sets) {
 			if (set.skipped) continue;
-			reps += set.reps + set.miniSets.reduce((sum, mini) => sum + mini.reps, 0);
+			const setReps = set.reps + set.miniSets.reduce((sum, mini) => sum + mini.reps, 0);
+			if (Number.isFinite(setReps) && setReps > 0) reps += setReps;
 		}
 	}
-	return reps;
+	return Number.isFinite(reps) ? reps : 0;
 }
 
 /**
@@ -381,52 +373,54 @@ function workoutReps(workout: PersonalRecordWorkout): number {
 function workoutVolumeKg(workout: PersonalRecordWorkout): number {
 	let volume = 0;
 	for (const ex of workout.workoutExercises) {
-		volume += getExerciseVolume(ex, workout.userBodyweight);
+		const exVol = getExerciseVolume(ex, workout.userBodyweight);
+		if (Number.isFinite(exVol) && exVol > 0 && Number.isFinite(volume + exVol)) {
+			volume += exVol;
+		}
 	}
-	return volume;
+	return Number.isFinite(volume) ? volume : 0;
 }
 
 /**
- * One walk over the workouts, oldest first: the lifetime totals, and the workout in which each milestone of each
- * counter was first reached (volume rounded in the home unit as the reducer does). Both come from the same
- * workouts, so every milestone up to a total has its workout.
+ * One O(1)-per-workout walk over the workouts, oldest first: the lifetime totals, and the latest earned
+ * milestone of each counter with the workout that reached it (volume rounded in the home unit as the reducer does).
  */
 export function milestoneWalk(
 	workouts: readonly PersonalRecordWorkout[],
 	homeWeightUnit: WeightUnit
-): { totals: PriorLifetimeTotals; workoutIds: Record<MilestoneType, Map<number, string>> } {
-	const workoutIds: Record<MilestoneType, Map<number, string>> = {
-		workouts: new Map(),
-		volume: new Map(),
-		reps: new Map()
+): {
+	totals: PriorLifetimeTotals;
+	latestEarned: Record<MilestoneType, { threshold: number; workoutId: string } | null>;
+} {
+	const latestEarned: Record<MilestoneType, { threshold: number; workoutId: string } | null> = {
+		workouts: null,
+		volume: null,
+		reps: null
 	};
 	const sorted = [...workouts].sort(
 		(a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime() || a.id.localeCompare(b.id)
 	);
 	const totals: PriorLifetimeTotals = { workouts: 0, volumeKg: 0, reps: 0 };
-	// The next rung of each counter still to be reached: a workout only walks the rungs it crosses
-	const next: Record<MilestoneType, number> = {
-		workouts: nextMilestone('workouts', 0),
-		volume: nextMilestone('volume', 0),
-		reps: nextMilestone('reps', 0)
-	};
 	for (const workout of sorted) {
 		totals.workouts += 1;
-		totals.volumeKg += workoutVolumeKg(workout);
-		totals.reps += workoutReps(workout);
+		const wVol = workoutVolumeKg(workout);
+		if (Number.isFinite(totals.volumeKg + wVol)) totals.volumeKg += wVol;
+		const wReps = workoutReps(workout);
+		if (Number.isFinite(totals.reps + wReps)) totals.reps += wReps;
 		const after = {
 			workouts: totals.workouts,
 			volume: lifetimeVolumeInUnit(totals.volumeKg, homeWeightUnit),
 			reps: totals.reps
 		};
 		for (const counter of MILESTONE_ORDER) {
-			while (next[counter] <= after[counter]) {
-				workoutIds[counter].set(next[counter], workout.id);
-				next[counter] = nextMilestone(counter, next[counter]);
+			const highest = latestMilestone(counter, after[counter]);
+			const prev = latestEarned[counter];
+			if (highest !== null && (prev === null || highest > prev.threshold)) {
+				latestEarned[counter] = { threshold: highest, workoutId: workout.id };
 			}
 		}
 	}
-	return { totals, workoutIds };
+	return { totals, latestEarned };
 }
 
 /** Day keys (YYYY-MM-DD) in an IANA time zone, daylight saving included; an unknown or missing zone is UTC */
@@ -686,14 +680,14 @@ function evaluateExerciseMetrics(
 		const estimateKg = estimatedOneRepMax(set.load, set.reps, set.RIR, share);
 		if (
 			estimateKg !== null &&
-			Number.isFinite(estimateKg) &&
+			isDisplayableMassKg(estimateKg) &&
 			(bestOneRm === null || beats(estimateKg, bestOneRm.estimateKg))
 		) {
 			bestOneRm = { estimateKg, loadKg: set.load, reps: set.reps, RIR: set.RIR, setIndex: idx };
 		}
 		if (
 			set.reps >= 1 &&
-			Number.isFinite(set.load) &&
+			isDisplayableMassKg(set.load) &&
 			set.load > 0 &&
 			(maxLoadSetIndex === null || beats(set.load, maxLoadKg))
 		) {
@@ -701,7 +695,7 @@ function evaluateExerciseMetrics(
 			maxLoadSetIndex = idx;
 		}
 		const vol = getSetVolume(set, userBodyweight, ex.bodyweightFraction);
-		if (Number.isFinite(vol) && vol > 0 && (bestSetVol === null || beats(vol, bestSetVol.volumeKg))) {
+		if (isDisplayableMassKg(vol) && vol > 0 && (bestSetVol === null || beats(vol, bestSetVol.volumeKg))) {
 			bestSetVol = {
 				volumeKg: vol,
 				loadKg: set.load,
@@ -720,10 +714,14 @@ function evaluateExerciseMetrics(
 		maxLoadKg: maxLoadKg > 0 ? maxLoadKg : null,
 		maxLoadSetIndex,
 		bestSetVol,
-		sessionVolumeKg: Number.isFinite(sessionVolumeKg) && sessionVolumeKg > 0 ? sessionVolumeKg : null,
+		sessionVolumeKg: isDisplayableMassKg(sessionVolumeKg) && sessionVolumeKg > 0 ? sessionVolumeKg : null,
 		sessionReps: finiteSessionReps,
 		bodyweightFraction: ex.bodyweightFraction
 	};
+}
+
+function isDisplayableMassKg(kg: number): boolean {
+	return Number.isFinite(kg) && Number.isFinite(roundWeight(fromKg(kg, 'LB')));
 }
 
 function updateBest(current: BestEntry | undefined, value: number, at: string, dayKey: string): BestEntry {
@@ -1266,11 +1264,13 @@ function rawValueOfItem(item: PersonalRecordItem): number {
 /** Formats a weight/volume number cleanly in `unit` (e.g. 1,280 kg, 102.5 kg) */
 function formatMassValue(kg: number, unit: WeightUnit): string {
 	const val = roundWeight(fromKg(kg, unit));
+	if (!Number.isFinite(val)) return '—';
 	return `${val.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${unitLabel(unit)}`;
 }
 
 function formatSignedDeltaMass(newKg: number, prevKg: number, unit: WeightUnit): string {
 	const rawDiff = roundWeight(fromKg(newKg, unit) - fromKg(prevKg, unit));
+	if (!Number.isFinite(rawDiff)) return '—';
 	const shown = Math.max(0.01, rawDiff);
 	return `+${shown.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${unitLabel(unit)}`;
 }
@@ -1361,6 +1361,7 @@ function ordinal(n: number): string {
 }
 
 export function compactThreshold(n: number): string {
+	if (!Number.isFinite(n)) return '—';
 	if (n >= 1_000_000) {
 		const m = n / 1_000_000;
 		return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;

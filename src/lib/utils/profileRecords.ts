@@ -7,7 +7,6 @@ import { muscleGroupLabel } from './muscleShares';
 import {
 	RECORD_TYPE_ORDER,
 	lifetimeVolumeInUnit,
-	milestoneLadder,
 	nextMilestone,
 	type MilestoneType,
 	type PersonalRecordItem,
@@ -49,7 +48,7 @@ export type ProfileGroup = {
 /** An earned milestone and the workout that reached it */
 export type ProfileEarnedMilestone = { threshold: number; workoutId: string };
 
-export type ProfileShelfEntry = { total: number; earned: ProfileEarnedMilestone[]; next: number };
+export type ProfileShelfEntry = { total: number; earned: ProfileEarnedMilestone[]; next: number | null };
 
 export type ProfileRecords = {
 	homeWeightUnit: WeightUnit;
@@ -76,10 +75,10 @@ export function buildProfileRecords(input: {
 	meta: ReadonlyMap<string, ProfileExerciseMeta>;
 	totals: { workouts: number; volumeKg: number; reps: number };
 	homeWeightUnit: WeightUnit;
-	/** From the same walk as `totals`, so every milestone up to a total has its workout */
-	milestoneWorkoutIds: Record<MilestoneType, ReadonlyMap<number, string>>;
+	/** From the same walk as `totals`, computed in O(1) without storing intermediate rungs */
+	latestMilestones: Record<MilestoneType, ProfileEarnedMilestone | null>;
 }): ProfileRecords {
-	const { rows, meta, totals, homeWeightUnit, milestoneWorkoutIds } = input;
+	const { rows, meta, totals, homeWeightUnit, latestMilestones } = input;
 
 	// Newest day first: the first item of a type for an exercise is the one that holds the record now
 	const exercises = new Map<string, ProfileExercise>();
@@ -125,14 +124,14 @@ export function buildProfileRecords(input: {
 	}
 	const sortedGroups = [...groups.values()].sort((a, b) => byLatestThenName(a, b, a.label, b.label));
 
-	const shelfOf = (counter: MilestoneType, total: number): ProfileShelfEntry => ({
-		total,
-		earned: milestoneLadder(counter, total).map((threshold) => ({
-			threshold,
-			workoutId: milestoneWorkoutIds[counter].get(threshold)!
-		})),
-		next: nextMilestone(counter, total)
-	});
+	const shelfOf = (counter: MilestoneType, total: number): ProfileShelfEntry => {
+		const latest = latestMilestones[counter];
+		return {
+			total: Number.isFinite(total) ? total : 0,
+			earned: latest ? [latest] : [],
+			next: nextMilestone(counter, total)
+		};
+	};
 	const medalCount = sortedGroups.reduce((sum, group) => sum + group.medalCount, 0);
 	const latestDayKey = sortedGroups.reduce<string | null>(
 		(latest, group) => (latest === null || group.latestDayKey > latest ? group.latestDayKey : latest),

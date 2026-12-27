@@ -1230,3 +1230,155 @@ test('INT4-max valid reps never display Infinity or infinity symbol in live regi
 		expect(listText ?? '').not.toContain('∞');
 	}
 });
+
+test('over-cap loads are refused at entry (KG, LB, LEVEL), hide Finish claims, and land offline-queued workouts in refused state', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [
+		{ name: 'Cap KG', targetMuscleGroup: 'Chest' },
+		{ name: 'Cap LB', targetMuscleGroup: 'Chest' },
+		{ name: 'Cap Level', targetMuscleGroup: 'Chest' }
+	]);
+	const capKg = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Cap KG' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: capKg.id, name: capKg.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Cap KG', 'Cap LB', 'Cap Level']));
+	await page.evaluate(() => {
+		const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+		const units: Record<string, string> = { 'Cap KG': 'KG', 'Cap LB': 'LB', 'Cap Level': 'LEVEL' };
+		for (const ex of raw.workoutExercises) {
+			if (units[ex.name]) ex.weightUnit = units[ex.name];
+		}
+		localStorage.setItem('workoutRunes', JSON.stringify(raw));
+	});
+	await waitForRecordBests(page, () => page.reload());
+
+	// 1. KG over-cap -> refused locally, names 10,000 kg, aria-invalid
+	await page.locator('[id="Cap\\ KG-set-1-load"]').fill('10001');
+	await page.locator('[id="Cap\\ KG-set-1-reps"]').fill('5');
+	await page.locator('[id="Cap\\ KG-set-1-RIR"]').fill('1');
+	await page.getByTestId('Cap KG-set-1-action').click();
+	await expect(page.getByTestId('Cap KG-set-1-action')).toHaveAttribute('aria-checked', 'false');
+	await expect(page.locator('[id="Cap\\ KG-set-1-load"]')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByTestId('Cap KG-missing')).toContainText('10,000 kg');
+	await expect(page.getByTestId('Cap KG-set-1-medal')).toHaveCount(0);
+
+	// 2. LB over-cap -> refused locally, names 22,046 lb
+	await page.locator('[id="Cap\\ LB-set-1-load"]').fill('22047');
+	await page.locator('[id="Cap\\ LB-set-1-reps"]').fill('5');
+	await page.locator('[id="Cap\\ LB-set-1-RIR"]').fill('1');
+	await page.getByTestId('Cap LB-set-1-action').click();
+	await expect(page.getByTestId('Cap LB-set-1-action')).toHaveAttribute('aria-checked', 'false');
+	await expect(page.locator('[id="Cap\\ LB-set-1-load"]')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByTestId('Cap LB-missing')).toContainText('22,046 lb');
+
+	// 3. LEVEL over-cap -> refused locally, names level (not kg)
+	await page.locator('[id="Cap\\ Level-set-1-load"]').fill('10001');
+	await page.locator('[id="Cap\\ Level-set-1-reps"]').fill('5');
+	await page.locator('[id="Cap\\ Level-set-1-RIR"]').fill('1');
+	await page.getByTestId('Cap Level-set-1-action').click();
+	await expect(page.getByTestId('Cap Level-set-1-action')).toHaveAttribute('aria-checked', 'false');
+	await expect(page.locator('[id="Cap\\ Level-set-1-load"]')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByTestId('Cap Level-missing')).toContainText('level of at most 10,000');
+
+	// 4. Mixed draft: valid PR set + injected over-cap ticked set -> Finish hides summary, Save fails locally
+	await page.evaluate(() => {
+		const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+		raw.workoutExercises[0].sets = [
+			{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] },
+			{ reps: 5, load: 10001, RIR: 1, skipped: false, completed: true, miniSets: [] }
+		];
+		localStorage.setItem('workoutRunes', JSON.stringify(raw));
+	});
+	await waitForRecordBests(page, () => page.goto('/workouts/manage/overview'));
+	await expect(page.getByTestId('finish-records-summary')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('Cap KG, set 2: load must be at most 10,000 kg')).toBeVisible();
+	expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '[]'), OUTBOX_KEY)).toEqual([]);
+
+	// 5. Offline-queued workout with over-cap load -> on sync, server refuses with BAD_REQUEST and it lands in refused state
+	const queuedClientId = createId();
+	await page.evaluate(
+		({ key, userId, clientId }) => {
+			const nowIso = new Date(Date.now() - 60_000).toISOString();
+			const entry = {
+				clientId,
+				userId,
+				queuedAt: nowIso,
+				label: 'Queued overcap workout',
+				state: 'waiting',
+				attempts: 0,
+				lastAttemptAt: null,
+				lastError: null,
+				request: {
+					clientId,
+					timeZone: 'UTC',
+					workoutData: {
+						startedAt: nowIso,
+						endedAt: new Date().toISOString(),
+						userBodyweight: 80,
+						routineName: null,
+						countsForProgression: true
+					},
+					workoutExercises: [
+						{
+							exerciseIndex: 0,
+							name: 'Cap KG',
+							targetMuscleGroup: 'Chest',
+							customMuscleGroup: null,
+							bodyweightFraction: null,
+							setType: 'Straight',
+							repRangeStart: 5,
+							repRangeEnd: 10,
+							weightUnit: 'KG'
+						}
+					],
+					workoutExercisesSets: [[{ setIndex: 0, reps: 5, load: 10001, RIR: 1, skipped: false }]],
+					workoutExercisesMiniSets: [[[]]]
+				}
+			};
+			localStorage.setItem(key, JSON.stringify([entry]));
+		},
+		{ key: OUTBOX_KEY, userId: userData.userId, clientId: queuedClientId }
+	);
+	let createResBody = '';
+	page.on('response', async (res) => {
+		if (res.url().includes('/trpc/workouts.create')) {
+			createResBody = await res.text().catch(() => '');
+		}
+	});
+	await page.goto('/workouts');
+	// Opening /workouts auto-syncs waiting outbox entries; wait for the server refusal to land in fix/discard state
+	await expect
+		.poll(async () => {
+			const outbox = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '[]'), OUTBOX_KEY);
+			return outbox[0] ? { state: outbox[0].state, error: outbox[0].lastError } : null;
+		})
+		.toEqual({ state: 'refused', error: 'This workout needs a newer version of the app' });
+	expect(createResBody).toContain('Cap KG, set 1: load must be at most 10,000 kg');
+	await expect(page.getByText(/This workout needs a newer version of the app/)).toBeVisible();
+});
+
+test('Profile loads cleanly without Infinity or OOM when an extreme historical load (1e307 kg) is already stored', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [{ name: 'Legacy monster', targetMuscleGroup: 'Chest' }]);
+	const ex = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Legacy monster' } });
+	await seedPriorWorkout(userData.userId, daysAgo(5), [
+		{ exerciseId: ex.id, name: ex.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+	await seedPriorWorkout(userData.userId, daysAgo(2), [
+		{ exerciseId: ex.id, name: ex.name, sets: [{ reps: 5, load: 1e307, RIR: 0 }] }
+	]);
+
+	await page.goto('/profile');
+	await expect(page.getByTestId('profile-milestones')).toBeVisible();
+	const mainText = (await page.getByRole('main').textContent()) ?? '';
+	expect(mainText).not.toContain('Infinity');
+	expect(mainText).not.toContain('∞');
+});

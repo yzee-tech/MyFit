@@ -43,7 +43,7 @@
 	import { liveRecords } from '../../liveRecords.svelte';
 	import RecordMedalIcon from '$lib/components/RecordMedalIcon.svelte';
 	import { formatPersonalRecordItem } from '$lib/utils/personalRecords';
-	import { isValidInt4 } from '$lib/utils/workoutSaveProjection';
+	import { isValidDisplayLoad, isValidInt4, loadLimitPhrase } from '$lib/utils/workoutSaveProjection';
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 
@@ -68,7 +68,8 @@
 		| 'a whole number for RIR'
 		| 'time'
 		| 'distance'
-		| 'a distance under 1,000 km';
+		| 'a distance under 1,000 km'
+		| `a ${'load' | 'level'} of at most ${string}`;
 	const triedToTick = new SvelteSet<WorkoutExerciseSet>();
 	const triedToTickMiniSet = new SvelteSet<WorkoutExerciseMiniSet>();
 
@@ -117,6 +118,12 @@
 		if (!list) return false;
 		if (field === 'reps') return list.includes('reps') || list.includes('a whole number for reps');
 		if (field === 'RIR') return list.includes('RIR') || list.includes('a whole number for RIR');
+		if (field === 'load' || field === 'level') {
+			return (
+				list.includes(field) ||
+				list.some((entry) => entry.startsWith('a load of at most ') || entry.startsWith('a level of at most '))
+			);
+		}
 		return list.includes(field);
 	};
 	const isMiniSetMissing = (idx: number, miniIdx: number, field: 'load' | 'reps' | 'RIR') => {
@@ -124,6 +131,9 @@
 		if (!list) return false;
 		if (field === 'reps') return list.includes('reps') || list.includes('a whole number for reps');
 		if (field === 'RIR') return list.includes('RIR') || list.includes('a whole number for RIR');
+		if (field === 'load') {
+			return list.includes('load') || list.some((entry) => entry.startsWith('a load of at most '));
+		}
 		return list.includes(field);
 	};
 
@@ -131,7 +141,11 @@
 		const fields: Missing[] = [];
 		if (typeof miniSet.reps !== 'number') fields.push('reps');
 		else if (!isValidInt4(miniSet.reps)) fields.push('a whole number for reps');
-		if (!repsOnly && (typeof miniSet.load !== 'number' || !Number.isFinite(miniSet.load))) fields.push('load');
+		if (!repsOnly) {
+			if (typeof miniSet.load !== 'number' || !Number.isFinite(miniSet.load)) fields.push('load');
+			else if (!isValidDisplayLoad(miniSet.load, exercise.weightUnit))
+				fields.push(loadLimitPhrase(exercise.weightUnit) as Missing);
+		}
 		if (typeof miniSet.RIR !== 'number') fields.push('RIR');
 		else if (!isValidInt4(miniSet.RIR)) fields.push('a whole number for RIR');
 		return fields;
@@ -141,7 +155,11 @@
 	function missingFields(set: WorkoutExerciseSet, idx: number): Missing[] {
 		const fields: Missing[] = [];
 		if (isCardio) {
-			if (isLevels && typeof set.load !== 'number') fields.push('level');
+			if (isLevels) {
+				if (typeof set.load !== 'number' || !Number.isFinite(set.load)) fields.push('level');
+				else if (!isValidDisplayLoad(set.load, exercise.weightUnit))
+					fields.push(loadLimitPhrase(exercise.weightUnit) as Missing);
+			}
 			// The same bounds the save checks, so nothing is refused after the workout
 			if (isDistance) {
 				if (!(typeof set.distance === 'number' && set.distance > 0)) fields.push('distance');
@@ -153,12 +171,10 @@
 		if (typeof set.reps !== 'number') fields.push('reps');
 		else if (!isValidInt4(set.reps)) fields.push('a whole number for reps');
 		const loadSet = isSameLoadExercise ? exercise.sets[0] : set;
-		if (
-			!repsOnly &&
-			(typeof loadSet?.load !== 'number' || !Number.isFinite(loadSet.load)) &&
-			(idx === 0 || !isSameLoadExercise)
-		) {
-			fields.push('load');
+		if (!repsOnly && (idx === 0 || !isSameLoadExercise)) {
+			if (typeof loadSet?.load !== 'number' || !Number.isFinite(loadSet.load)) fields.push('load');
+			else if (!isValidDisplayLoad(loadSet.load, exercise.weightUnit))
+				fields.push(loadLimitPhrase(exercise.weightUnit) as Missing);
 		}
 		if (typeof set.RIR !== 'number') fields.push('RIR');
 		else if (!isValidInt4(set.RIR)) fields.push('a whole number for RIR');

@@ -152,9 +152,11 @@
 								<span class="text-xs text-muted-foreground">None yet</span>
 							{/if}
 						</div>
-						<span class="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-							Next: {formatMilestoneValue(counter, entry.next, records.homeWeightUnit)}
-						</span>
+						{#if entry.next !== null}
+							<span class="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+								Next: {formatMilestoneValue(counter, entry.next, records.homeWeightUnit)}
+							</span>
+						{/if}
 					</div>
 				{/each}
 			</div>

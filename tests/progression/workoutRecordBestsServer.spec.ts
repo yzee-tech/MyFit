@@ -486,3 +486,90 @@ test('workouts.create rejects INT4 overflow on set reps and mini-set RIR with BA
 	const count = await prisma.workout.count({ where: { userId } });
 	expect(count).toBe(0);
 });
+
+test('workouts.create and workouts.editById reject over-cap KG, LB, LEVEL, and mini-set loads with unit-named BAD_REQUEST', async () => {
+	const { userId, caller } = await makeUser('KG');
+	const makeInput = (
+		name: string,
+		weightUnit: 'KG' | 'LB' | 'LEVEL',
+		load: number,
+		miniLoad = 0,
+		withMini = false
+	) => ({
+		clientId: createId(),
+		timeZone: 'UTC',
+		workoutData: {
+			startedAt: new Date(Date.now() - 60_000),
+			endedAt: new Date(),
+			userBodyweight: 80,
+			routineName: null,
+			countsForProgression: true
+		},
+		workoutExercises: [
+			{
+				exerciseIndex: 0,
+				name,
+				targetMuscleGroup: 'Chest' as const,
+				customMuscleGroup: null,
+				bodyweightFraction: null,
+				setType: withMini ? ('Drop' as const) : ('Straight' as const),
+				repRangeStart: 5,
+				repRangeEnd: 10,
+				weightUnit
+			}
+		],
+		workoutExercisesSets: [[{ setIndex: 0, reps: 5, load, RIR: 1, skipped: false }]],
+		workoutExercisesMiniSets: [withMini ? [[{ miniSetIndex: 0, reps: 3, load: miniLoad, RIR: 0 }]] : [[]]]
+	});
+
+	await expect(caller.workouts.create(makeInput('Heavy KG', 'KG', 10_001))).rejects.toMatchObject({
+		code: 'BAD_REQUEST',
+		message: 'Heavy KG, set 1: load must be at most 10,000 kg'
+	});
+	await expect(caller.workouts.create(makeInput('Heavy LB', 'LB', 10_001))).rejects.toMatchObject({
+		code: 'BAD_REQUEST',
+		message: 'Heavy LB, set 1: load must be at most 22,046 lb'
+	});
+	await expect(caller.workouts.create(makeInput('High level', 'LEVEL', 10_001))).rejects.toMatchObject({
+		code: 'BAD_REQUEST',
+		message: 'High level, set 1: level must be at most 10,000'
+	});
+	await expect(caller.workouts.create(makeInput('Drop KG', 'KG', 100, 10_001, true))).rejects.toMatchObject({
+		code: 'BAD_REQUEST',
+		message: 'Drop KG, set 1 mini-set 1: load must be at most 10,000 kg'
+	});
+
+	// Editing an already-stored past workout with an over-cap load refuses with the set-identifying message
+	const ex = await prisma.exercise.create({ data: { userId, name: 'Legacy heavy', targetMuscleGroup: 'Chest' } });
+	const workout = await prisma.workout.create({
+		data: {
+			userId,
+			startedAt: new Date(Date.now() - 86_400_000),
+			endedAt: new Date(Date.now() - 86_300_000),
+			userBodyweight: 80,
+			workoutExercises: {
+				create: {
+					exerciseId: ex.id,
+					exerciseIndex: 0,
+					name: ex.name,
+					targetMuscleGroup: 'Chest',
+					setType: 'Straight',
+					repRangeStart: 5,
+					repRangeEnd: 10,
+					weightUnit: 'KG',
+					sets: { create: { setIndex: 0, reps: 5, load: 1e307, RIR: 0, skipped: false } }
+				}
+			}
+		}
+	});
+	await expect(
+		caller.workouts.editById({
+			id: workout.id,
+			endedAt: workout.endedAt,
+			data: makeInput('Legacy heavy', 'KG', 1e307)
+		})
+	).rejects.toMatchObject({
+		code: 'BAD_REQUEST',
+		message: 'Legacy heavy, set 1: load must be at most 10,000 kg'
+	});
+});

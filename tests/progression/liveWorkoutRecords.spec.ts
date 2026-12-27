@@ -10,7 +10,12 @@ import {
 } from '../../src/lib/utils/personalRecords';
 import { evaluateDraftRecordViews, type ResolvedServerExercise } from '../../src/lib/utils/liveWorkoutRecords';
 import { estimatedOneRepMax } from '../../src/lib/utils/oneRepMax';
-import { hasInvalidTickedDraftSet, projectExerciseForSave } from '../../src/lib/utils/workoutSaveProjection';
+import {
+	hasInvalidTickedDraftSet,
+	isValidCanonicalLoad,
+	isValidDisplayLoad,
+	projectExerciseForSave
+} from '../../src/lib/utils/workoutSaveProjection';
 import {
 	PERSONAL_RECORDS_CACHE_VERSION,
 	readPersonalRecordsCache,
@@ -1116,4 +1121,111 @@ test('mixed valid PR + invalid ticked draft set or mini-set suppresses all live 
 	const validRes = runEval(validWithUnticked);
 	expect(validRes.liveByExerciseIndex.size).toBe(1);
 	expect(validRes.totalMedalCount).toBeGreaterThan(0);
+});
+
+test('estimatedOneRepMax ceiling rejects 100 kg x 26,800 reps and unit-aware 10,000 kg / 22,046 lb / LEVEL bounds apply everywhere', () => {
+	// Ordinary 100 kg load at ~26,800 reps previously gave finite estimate whose roundWeight/fromKg label printed Infinity
+	expect(estimatedOneRepMax(100, 26_800, 0)).toBeNull();
+	expect(estimatedOneRepMax(100, 5, 1)).not.toBeNull();
+	expect(estimatedOneRepMax(10_000, 1, 0)).not.toBeNull();
+
+	// Display & canonical bounds across KG, LB, LEVEL, and assisted negative loads
+	expect(isValidDisplayLoad(10_000, 'KG')).toBe(true);
+	expect(isValidDisplayLoad(10_000.1, 'KG')).toBe(false);
+	expect(isValidDisplayLoad(-10_000, 'KG')).toBe(true);
+	expect(isValidDisplayLoad(-10_001, 'KG')).toBe(false);
+	expect(isValidDisplayLoad(22_046, 'LB')).toBe(true);
+	expect(isValidDisplayLoad(22_047, 'LB')).toBe(false);
+	expect(isValidDisplayLoad(10_000, 'LEVEL')).toBe(true);
+	expect(isValidDisplayLoad(10_001, 'LEVEL')).toBe(false);
+	expect(isValidCanonicalLoad(10_001, 'KG')).toBe(false);
+	expect(isValidCanonicalLoad(10_001, 'LB')).toBe(false);
+	expect(isValidCanonicalLoad(10_001, 'LEVEL')).toBe(false);
+
+	// KG over-cap rejected in preview, save, and hasInvalidTickedDraftSet
+	const kgOver = makeDraftExercise('Bench', [
+		{ reps: 5, load: 10_001, RIR: 1, skipped: false, completed: true, miniSets: [] }
+	]);
+	expect(projectExerciseForSave(kgOver, { measure: 'Reps', distanceUnit: null }, 0, 'preview').sets).toHaveLength(0);
+	expect(hasInvalidTickedDraftSet([kgOver], () => ({ measure: 'Reps', distanceUnit: null }))).toBe(true);
+	expect(() => projectExerciseForSave(kgOver, { measure: 'Reps', distanceUnit: null }, 0, 'save')).toThrow(
+		'Bench, set 1: load must be at most 10,000 kg'
+	);
+
+	// LB over-cap names 22,046 lb
+	const lbOver = makeDraftExercise(
+		'Squat',
+		[{ reps: 5, load: 22_047, RIR: 1, skipped: false, completed: true, miniSets: [] }],
+		{ weightUnit: 'LB' }
+	);
+	expect(projectExerciseForSave(lbOver, { measure: 'Reps', distanceUnit: null }, 0, 'preview').sets).toHaveLength(0);
+	expect(hasInvalidTickedDraftSet([lbOver], () => ({ measure: 'Reps', distanceUnit: null }))).toBe(true);
+	expect(() => projectExerciseForSave(lbOver, { measure: 'Reps', distanceUnit: null }, 0, 'save')).toThrow(
+		'Squat, set 1: load must be at most 22,046 lb'
+	);
+
+	// Cardio LEVEL over-cap names level (not kg)
+	const cardioLevelOver = makeDraftExercise(
+		'Bike',
+		[{ reps: 0, load: 10_001, RIR: 0, timeSeconds: 600, skipped: false, completed: true, miniSets: [] }],
+		{ weightUnit: 'LEVEL' }
+	);
+	expect(
+		projectExerciseForSave(cardioLevelOver, { measure: 'Time', distanceUnit: null }, 0, 'preview').sets
+	).toHaveLength(0);
+	expect(hasInvalidTickedDraftSet([cardioLevelOver], () => ({ measure: 'Time', distanceUnit: null }))).toBe(true);
+	expect(() => projectExerciseForSave(cardioLevelOver, { measure: 'Time', distanceUnit: null }, 0, 'save')).toThrow(
+		'Bike, set 1: level must be at most 10,000'
+	);
+
+	// Mini-set over-cap
+	const badMiniLoad = makeDraftExercise('Press', [
+		{
+			reps: 5,
+			load: 100,
+			RIR: 1,
+			skipped: false,
+			completed: true,
+			miniSets: [{ reps: 3, load: 10_001, RIR: 0, completed: true }]
+		}
+	]);
+	expect(hasInvalidTickedDraftSet([badMiniLoad], () => ({ measure: 'Reps', distanceUnit: null }))).toBe(true);
+	expect(() => projectExerciseForSave(badMiniLoad, { measure: 'Reps', distanceUnit: null }, 0, 'save')).toThrow(
+		'Press, set 1 mini-set 1: load must be at most 10,000 kg'
+	);
+
+	// Inside-cap load (100 kg & 10,000 kg) with huge reps produces no Infinity/∞ label anywhere
+	const prior = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(100, 5, 1)] }
+	]);
+	const res = evaluateDraftRecordViews({
+		clientId: 'draft-inside-cap-huge',
+		startedAt: new Date(Date.UTC(2026, 11, 3, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [
+			makeDraftExercise('Bench', [
+				{ reps: 26_800, load: 100, RIR: 0, skipped: false, completed: true, miniSets: [] },
+				{ reps: 2_147_483_647, load: 10_000, RIR: 0, skipped: false, completed: true, miniSets: [] }
+			])
+		],
+		measureOf: () => ({ measure: 'Reps', distanceUnit: null }),
+		resolvedByName: new Map([['Bench', makeResolved()]]),
+		homeWeightUnit: 'LB',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: WINDOW.to,
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardCutoffCovered: true
+	});
+	const items = res.summaryEntries.flatMap((e) => e.items.map((i) => i.item));
+	expect(items.find((i) => i.type === '1rm')).toBeUndefined();
+	for (const item of items) {
+		const fmt = formatPersonalRecordItem(item, 'LB', 'KM', true);
+		expect(fmt.valueText).not.toContain('Infinity');
+		expect(fmt.valueText).not.toContain('∞');
+	}
 });

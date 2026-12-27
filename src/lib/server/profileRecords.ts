@@ -81,13 +81,13 @@ export async function fetchProfileRecords(userId: string, timeZone: string | und
 			dayKeyOf: dayKeyInTimeZone(timeZone)
 		}
 	);
-	const { totals, workoutIds } = milestoneWalk(workouts, homeWeightUnit);
+	const { totals, latestEarned } = milestoneWalk(workouts, homeWeightUnit);
 
 	return buildProfileRecords({
 		rows: result.rows,
 		meta,
 		totals,
 		homeWeightUnit,
-		milestoneWorkoutIds: workoutIds
+		latestMilestones: latestEarned
 	});
 }

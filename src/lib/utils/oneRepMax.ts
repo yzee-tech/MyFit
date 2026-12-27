@@ -8,15 +8,18 @@ import type { ExerciseMeasure, WeightUnit } from './prismaEnums';
 /** How much a rep (done or in reserve) is worth on the curve: 131/5000, shared with the progression */
 export const BERGER_REPS_RATE = 131 / 5000;
 
+/** Practical ceiling (1,000 metric tons) so huge rep counts cannot produce absurd or infinite 1RM labels */
+export const MAX_ONE_REP_MAX_KG = 1_000_000;
+
 /**
  * kg the set could be done once with: (load + the bodyweight share) × e^(0.0262 × (reps + RIR − 1)).
- * None for no reps, or nothing to lift (help bigger than the bodyweight share)
+ * None for no reps, nothing to lift (help bigger than the bodyweight share), or estimates above MAX_ONE_REP_MAX_KG
  */
 export function estimatedOneRepMax(loadKg: number, reps: number, RIR = 0, bodyweightShareKg = 0): number | null {
 	const total = loadKg + bodyweightShareKg;
 	if (total <= 0 || reps < 1) return null;
 	const estimate = total * Math.exp(BERGER_REPS_RATE * (reps + RIR - 1));
-	return Number.isFinite(estimate) ? estimate : null;
+	return Number.isFinite(estimate) && estimate <= MAX_ONE_REP_MAX_KG ? estimate : null;
 }
 
 type EstimateSet = { reps: number; load: number; RIR: number; skipped?: boolean };

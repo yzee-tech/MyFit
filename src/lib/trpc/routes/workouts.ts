@@ -5,7 +5,7 @@ import { exerciseCopy, linkToExercise, resolveExercises } from '$lib/server/exer
 import { routineSetCount } from '$lib/utils/routineSets';
 import { isValidDistanceMeters, isValidTimeSeconds } from '$lib/utils/distanceUnits';
 import { isCardioMeasure, measureOfSets } from '$lib/utils/measure';
-import { isValidInt4 } from '$lib/utils/workoutSaveProjection';
+import { isValidCanonicalLoad, isValidInt4, loadErrorMessage } from '$lib/utils/workoutSaveProjection';
 import {
 	comparablePerformances,
 	convertExerciseLoads,
@@ -166,6 +166,12 @@ async function assertSetsMatchMeasures(userId: string, input: z.infer<typeof cre
 					message: `${exercise.name}, set ${setIdx + 1}: load must be a valid number`
 				});
 			}
+			if (!set.skipped && !isValidCanonicalLoad(set.load, exercise.weightUnit)) {
+				throw new TRPCError({
+					code: 'BAD_REQUEST',
+					message: loadErrorMessage(`${exercise.name}, set ${setIdx + 1}`, exercise.weightUnit)
+				});
+			}
 			const miniSets = input.workoutExercisesMiniSets[exerciseIdx]?.[setIdx] ?? [];
 			miniSets.forEach((miniSet, miniIdx) => {
 				if (!isValidInt4(miniSet.reps)) {
@@ -184,6 +190,15 @@ async function assertSetsMatchMeasures(userId: string, input: z.infer<typeof cre
 					throw new TRPCError({
 						code: 'BAD_REQUEST',
 						message: `${exercise.name}, set ${setIdx + 1} mini-set ${miniIdx + 1}: load must be a valid number`
+					});
+				}
+				if (!set.skipped && !isValidCanonicalLoad(miniSet.load, exercise.weightUnit)) {
+					throw new TRPCError({
+						code: 'BAD_REQUEST',
+						message: loadErrorMessage(
+							`${exercise.name}, set ${setIdx + 1} mini-set ${miniIdx + 1}`,
+							exercise.weightUnit
+						)
 					});
 				}
 			});
