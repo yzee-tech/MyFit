@@ -162,7 +162,14 @@ export function classifyFailure(error: unknown): { kind: FailureKind; reason: st
 			fixTimes: true
 		};
 	}
-	if (code === 'BAD_REQUEST') return { kind: 'refused', reason: 'This workout needs a newer version of the app' };
+	if (code === 'BAD_REQUEST') {
+		const msg = (e?.shape?.message || e?.message || '').trim();
+		const isZodPayload = !msg || msg.startsWith('[');
+		return {
+			kind: 'refused',
+			reason: isZodPayload ? 'This workout needs a newer version of the app' : msg
+		};
+	}
 	return { kind: 'refused', reason: e?.shape?.message || e?.message || 'The server refused it' };
 }
 

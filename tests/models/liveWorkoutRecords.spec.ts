@@ -1358,9 +1358,9 @@ test('over-cap loads are refused at entry (KG, LB, LEVEL), hide Finish claims, a
 			const outbox = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '[]'), OUTBOX_KEY);
 			return outbox[0] ? { state: outbox[0].state, error: outbox[0].lastError } : null;
 		})
-		.toEqual({ state: 'refused', error: 'This workout needs a newer version of the app' });
+		.toEqual({ state: 'refused', error: 'Cap KG, set 1: load must be at most 10,000 kg' });
 	expect(createResBody).toContain('Cap KG, set 1: load must be at most 10,000 kg');
-	await expect(page.getByText(/This workout needs a newer version of the app/)).toBeVisible();
+	await expect(page.getByText(/Cap KG, set 1: load must be at most 10,000 kg/)).toBeVisible();
 });
 
 test('Profile loads cleanly without Infinity or OOM when an extreme historical load (1e307 kg) is already stored', async ({
