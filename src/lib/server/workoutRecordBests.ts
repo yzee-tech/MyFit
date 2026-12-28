@@ -11,6 +11,7 @@ import {
 	dayKeyInTimeZone,
 	foldWorkoutsIntoBests,
 	resolvePersonalRecordsDayKeyOf,
+	walkExercisePersonalRecords,
 	type ExerciseBests,
 	type PersonalRecordsDay,
 	type PersonalRecordWorkout
@@ -246,4 +247,131 @@ export async function getWorkoutRecordBests(input: WorkoutRecordBestsInput): Pro
 		dashboardInitialBests: [...dashboardInitialBests.entries()],
 		recentWorkouts
 	};
+}
+
+/**
+ * Counts how many Profile-eligible personal record items were actually won by a just-committed
+ * workout, using the exact same `walkExercisePersonalRecords` rules as Profile.
+ */
+export async function countCommittedWorkoutRecords(
+	userId: string,
+	workoutId: string,
+	timeZone: string | undefined
+): Promise<number> {
+	const cutoff = new Date();
+	const [committed, userSettings, assistanceWeightSets] = await Promise.all([
+		prisma.workout.findFirst({
+			where: { id: workoutId, userId },
+			select: {
+				startedAt: true,
+				workoutExercises: {
+					select: { exerciseId: true, name: true }
+				}
+			}
+		}),
+		prisma.userSettings.findUnique({ where: { userId }, select: { homeWeightUnit: true } }),
+		prisma.weightSet.findMany({ where: { userId, isAssistance: true }, select: { id: true } })
+	]);
+	if (!committed || committed.workoutExercises.length === 0 || committed.startedAt >= cutoff) return 0;
+
+	const linkedIds = [
+		...new Set(committed.workoutExercises.map((ex) => ex.exerciseId).filter((id): id is string => id !== null))
+	];
+	const unlinkedNames = [
+		...new Set(committed.workoutExercises.filter((ex) => ex.exerciseId === null).map((ex) => ex.name))
+	];
+	const exerciseFilters = [
+		...(linkedIds.length > 0 ? [{ exerciseId: { in: linkedIds } }] : []),
+		...(unlinkedNames.length > 0 ? [{ exerciseId: null, name: { in: unlinkedNames } }] : [])
+	];
+	if (exerciseFilters.length === 0) return 0;
+
+	const historyRows = await prisma.workoutExercise.findMany({
+		where: {
+			OR: exerciseFilters,
+			workout: { userId, startedAt: { lt: cutoff } }
+		},
+		orderBy: [{ workout: { startedAt: 'asc' } }, { workoutId: 'asc' }, { exerciseIndex: 'asc' }],
+		select: {
+			exerciseId: true,
+			name: true,
+			weightUnit: true,
+			bodyweightFraction: true,
+			weightSetId: true,
+			workout: {
+				select: {
+					id: true,
+					startedAt: true,
+					userBodyweight: true
+				}
+			},
+			sets: {
+				orderBy: { setIndex: 'asc' },
+				select: {
+					reps: true,
+					load: true,
+					RIR: true,
+					skipped: true,
+					timeSeconds: true,
+					distanceMeters: true,
+					miniSets: {
+						orderBy: { miniSetIndex: 'asc' },
+						select: { reps: true, load: true, RIR: true }
+					}
+				}
+			},
+			exercise: {
+				select: {
+					name: true,
+					repsOnly: true,
+					assisted: true,
+					distanceUnit: true
+				}
+			}
+		}
+	});
+
+	const workoutsById = new Map<string, PersonalRecordWorkout>();
+	for (const row of historyRows) {
+		const id = row.workout.id;
+		let workout = workoutsById.get(id);
+		if (!workout) {
+			workout = {
+				id,
+				startedAt: row.workout.startedAt,
+				userBodyweight: row.workout.userBodyweight,
+				workoutExercises: []
+			};
+			workoutsById.set(id, workout);
+		}
+		workout.workoutExercises.push({
+			exerciseId: row.exerciseId,
+			name: row.name,
+			weightUnit: row.weightUnit,
+			bodyweightFraction: row.bodyweightFraction,
+			weightSetId: row.weightSetId,
+			sets: row.sets,
+			exercise: row.exercise
+		});
+	}
+
+	const homeWeightUnit: WeightUnit = isLevelUnit(userSettings?.homeWeightUnit)
+		? 'KG'
+		: (userSettings?.homeWeightUnit ?? 'KG');
+	const rows = walkExercisePersonalRecords(
+		[...workoutsById.values()],
+		{ from: new Date(0), to: cutoff },
+		{
+			homeWeightUnit,
+			assistanceWeightSetIds: new Set(assistanceWeightSets.map((ws) => ws.id)),
+			dayKeyOf: dayKeyInTimeZone(timeZone)
+		}
+	);
+	let count = 0;
+	for (const row of rows) {
+		for (const item of row.items) {
+			if (row.provenanceByType[item.type]?.workoutId === workoutId) count++;
+		}
+	}
+	return count;
 }

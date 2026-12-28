@@ -367,7 +367,8 @@ function createLiveRecords() {
 		scope: NonNullable<ReturnType<typeof buildScope>>,
 		names: string[],
 		outboxFp: string,
-		isAutoRetry = false
+		isAutoRetry = false,
+		preserveSnapshot = false
 	) {
 		if (!browser || names.length === 0) {
 			status = names.length === 0 ? 'idle' : status;
@@ -375,10 +376,19 @@ function createLiveRecords() {
 		}
 		const sortedNames = [...new Set(names.map((n) => n.trim()).filter(Boolean))].sort();
 		const reqKey = `${scope.scopeKey}|${outboxFp}|${sortedNames.join('\u0001')}`;
+		const hasValidExisting =
+			preserveSnapshot &&
+			snapshot !== null &&
+			snapshot.scopeKey === scope.scopeKey &&
+			snapshot.outboxFingerprint === outboxFp;
 
 		if (!isBrowserOnline()) {
 			cancelRetryTimer();
 			inFlightKey = null;
+			if (hasValidExisting) {
+				status = 'confirmed';
+				return;
+			}
 			snapshot = null;
 			lastUnavailableReqKey = reqKey;
 			status = 'unavailable';
@@ -391,7 +401,7 @@ function createLiveRecords() {
 		const seq = ++requestSeq;
 		inFlightKey = reqKey;
 		lastUnavailableReqKey = null;
-		status = 'loading';
+		if (!hasValidExisting) status = 'loading';
 
 		const now = new Date();
 		const dashboardWindow = personalRecordsWindow(now);
@@ -413,10 +423,10 @@ function createLiveRecords() {
 		} catch {
 			if (seq !== requestSeq) return;
 			inFlightKey = null;
-			snapshot = null;
+			if (!hasValidExisting) snapshot = null;
 			if (isBrowserOnline() && !autoRetryUsedForKey.has(reqKey)) {
 				autoRetryUsedForKey.add(reqKey);
-				status = 'loading';
+				if (!hasValidExisting) status = 'loading';
 				retryTimer = setTimeout(() => {
 					retryTimer = null;
 					const latestScope = buildScope(activeUserId, activePageHomeWeightUnit);
@@ -424,8 +434,12 @@ function createLiveRecords() {
 					const latestExercises = workoutRunes.workoutExercises;
 					if (!latestScope || !latestExercises) return;
 					if (latestScope.scopeKey !== scope.scopeKey || latestOutbox.fingerprint !== outboxFp) return;
-					void fetchSnapshot(latestScope, sortedNames, latestOutbox.fingerprint, true);
+					void fetchSnapshot(latestScope, sortedNames, latestOutbox.fingerprint, true, preserveSnapshot);
 				}, AUTO_RETRY_DELAY_MS);
+				return;
+			}
+			if (hasValidExisting) {
+				status = 'confirmed';
 				return;
 			}
 			lastUnavailableReqKey = reqKey;
@@ -461,7 +475,7 @@ function createLiveRecords() {
 		status = 'confirmed';
 	}
 
-	function forceRevalidate(clearAutoRetry = true) {
+	function forceRevalidate(clearAutoRetry = true, preserveSnapshot = false) {
 		if (!browser) return;
 		const scope = buildScope(activeUserId, activePageHomeWeightUnit);
 		const exercises = workoutRunes.workoutExercises;
@@ -470,8 +484,15 @@ function createLiveRecords() {
 		if (uniqueNames.length === 0) return;
 		const outbox = computeOutboxInfo();
 		if (clearAutoRetry) autoRetryUsedForKey.clear();
-		invalidateInMemory(false);
-		void fetchSnapshot(scope, uniqueNames, outbox.fingerprint);
+		if (preserveSnapshot) {
+			requestSeq++;
+			inFlightKey = null;
+			lastUnavailableReqKey = null;
+			cancelRetryTimer();
+		} else {
+			invalidateInMemory(false);
+		}
+		void fetchSnapshot(scope, uniqueNames, outbox.fingerprint, false, preserveSnapshot);
 	}
 
 	/**
@@ -636,12 +657,12 @@ function createLiveRecords() {
 	}
 
 	function handleFocus() {
-		forceRevalidate(true);
+		forceRevalidate(true, true);
 	}
 
 	function handleVisibilityChange() {
 		if (!browser || document.visibilityState !== 'visible') return;
-		forceRevalidate(true);
+		forceRevalidate(true, true);
 	}
 
 	function handleStorage(event: StorageEvent) {

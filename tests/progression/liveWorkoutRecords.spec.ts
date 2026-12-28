@@ -1229,3 +1229,61 @@ test('estimatedOneRepMax ceiling rejects 100 kg x 26,800 reps and unit-aware 10,
 		expect(fmt.valueText).not.toContain('∞');
 	}
 });
+
+test('unfinished drop/myo-rep mini-sets do not suppress medals on other exercises', () => {
+	const prior = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 10, 0)), [
+		{ exerciseId: 'ex-bench', name: 'Bench', sets: [makeSet(100, 5, 1)] },
+		{ exerciseId: 'ex-curl', name: 'Curl', sets: [makeSet(20, 10, 1)] }
+	]);
+	const measureOf = () => ({ measure: 'Reps' as const, distanceUnit: null });
+	const bench = makeDraftExercise('Bench', [
+		{ reps: 5, load: 110, RIR: 1, skipped: false, completed: true, miniSets: [] }
+	]);
+	const curlWithUnfinishedMini = makeDraftExercise('Curl', [
+		{
+			reps: 10,
+			load: 20,
+			RIR: 1,
+			skipped: false,
+			completed: true,
+			miniSets: [{ reps: undefined, load: 15, RIR: undefined, completed: false }]
+		}
+	]);
+	expect(hasInvalidTickedDraftSet([bench, curlWithUnfinishedMini], measureOf)).toBe(false);
+	const res = evaluateDraftRecordViews({
+		clientId: 'draft-unfinished-mini',
+		startedAt: new Date(Date.UTC(2026, 11, 3, 10, 0)),
+		userBodyweightKg: 80,
+		exercises: [bench, curlWithUnfinishedMini],
+		measureOf,
+		resolvedByName: new Map([
+			['Bench', makeResolved({ exerciseId: 'ex-bench', name: 'Bench' })],
+			['Curl', makeResolved({ exerciseId: 'ex-curl', name: 'Curl' })]
+		]),
+		homeWeightUnit: 'KG',
+		assistanceWeightSetIds: new Set(),
+		profileInitialBests: new Map(),
+		dashboardInitialBests: new Map(),
+		recentWorkouts: [prior],
+		timeZone: 'UTC',
+		serverNow: WINDOW.to,
+		clientWorkoutSaved: false,
+		dashboardWindow: WINDOW,
+		dashboardCutoffCovered: true
+	});
+	expect(res.liveByExerciseIndex.has(0)).toBe(true);
+	expect(res.totalMedalCount).toBeGreaterThan(0);
+
+	// Already-ticked invalid mini-set still suppresses all claims
+	const curlWithInvalidTickedMini = makeDraftExercise('Curl', [
+		{
+			reps: 10,
+			load: 20,
+			RIR: 1,
+			skipped: false,
+			completed: true,
+			miniSets: [{ reps: 5.5, load: 15, RIR: 0, completed: true }]
+		}
+	]);
+	expect(hasInvalidTickedDraftSet([bench, curlWithInvalidTickedMini], measureOf)).toBe(true);
+});

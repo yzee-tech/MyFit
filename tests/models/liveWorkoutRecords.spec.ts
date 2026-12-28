@@ -432,7 +432,8 @@ test('unticked set & unticked mini-set ignored, Finish compact+peek summary, unc
 
 	const summary = page.getByTestId('finish-records-summary');
 	await expect(summary).toBeVisible();
-	await expect(summary).toContainText('potential new records');
+	await expect(summary).toContainText('new records');
+	await expect(summary).not.toContainText('potential');
 	await expect(page.getByTestId('finish-records-list')).toHaveCount(0);
 	await page.getByTestId('finish-records-toggle').click();
 	const list = page.getByTestId('finish-records-list');
@@ -442,7 +443,8 @@ test('unticked set & unticked mini-set ignored, Finish compact+peek summary, unc
 	await expect(list).not.toContainText('200 kg');
 	await expect(list).not.toContainText('250 kg');
 	await expect(list).not.toContainText('Bicep curl');
-	await expect(list).toContainText('Based on your history right now. Profile and Dashboard update after you save.');
+	await expect(list).toContainText('Based on your history. Profile and Dashboard update after you save.');
+	await expect(list).not.toContainText('right now');
 
 	let createBody = '';
 	await page.route(CREATE_RE, async (route) => {
@@ -1183,14 +1185,16 @@ test('Overview shows provisional copy and does not block Save or award records i
 	await waitForRecordBests(page, () => page.goto('/workouts/manage/overview'));
 	const summary = page.getByTestId('finish-records-summary');
 	await expect(summary).toBeVisible();
-	await expect(summary).toContainText('potential new records');
+	await expect(summary).toContainText('new records');
+	await expect(summary).not.toContainText('potential');
 
 	// Rename the exercise in DB while staying on Overview
 	await prisma.exercise.update({ where: { id: lift.id }, data: { name: 'Rename lift v2' } });
 
-	// Save must still succeed without blocking, and neither Profile nor Dashboard awards a record
+	// Save must still succeed without blocking, reconcile the stale claim in toast, and neither Profile nor Dashboard awards a record
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	await page.waitForURL('/workouts');
+	await expect(page.getByText('Saved with no new personal records after checking your latest history.')).toBeVisible();
 
 	await page.goto('/profile');
 	await expect(page.getByTestId('profile-records-section')).not.toContainText('Rename lift');
@@ -1381,4 +1385,78 @@ test('Profile loads cleanly without Infinity or OOM when an extreme historical l
 	const mainText = (await page.getByRole('main').textContent()) ?? '';
 	expect(mainText).not.toContain('Infinity');
 	expect(mainText).not.toContain('∞');
+});
+
+test('starting an unfinished drop mini-set keeps medals visible on other exercises', async ({ page, userData }) => {
+	await createExercises(userData.userId, [
+		{ name: 'Medal lift', targetMuscleGroup: 'Chest' },
+		{ name: 'Drop lift', targetMuscleGroup: 'Chest' }
+	]);
+	const medalLift = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Medal lift' } });
+	const dropLift = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Drop lift' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: medalLift.id, name: medalLift.name, sets: [{ reps: 5, load: 100, RIR: 1 }] },
+		{ exerciseId: dropLift.id, name: dropLift.name, sets: [{ reps: 10, load: 50, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Medal lift', 'Drop lift']));
+
+	// Tick PR on Medal lift
+	await page.locator('[id="Medal\\ lift-set-1-load"]').fill('110');
+	await page.locator('[id="Medal\\ lift-set-1-reps"]').fill('5');
+	await page.locator('[id="Medal\\ lift-set-1-RIR"]').fill('1');
+	await page.getByTestId('Medal lift-set-1-action').click();
+	await expect(page.getByTestId('Medal lift-set-1-medal')).toBeVisible();
+
+	// Add a ticked set on Drop lift with an unfinished drop mini-set (pre-filled load, empty reps/RIR)
+	await page.evaluate(() => {
+		const raw = JSON.parse(localStorage.getItem('workoutRunes') ?? 'null');
+		const drop = raw.workoutExercises.find((ex: { name: string }) => ex.name === 'Drop lift');
+		drop.sets = [
+			{
+				reps: 10,
+				load: 50,
+				RIR: 1,
+				skipped: false,
+				completed: true,
+				miniSets: [{ load: 40, reps: undefined, RIR: undefined, completed: false }]
+			}
+		];
+		localStorage.setItem('workoutRunes', JSON.stringify(raw));
+	});
+	await waitForRecordBests(page, () => page.reload());
+	await expect(page.getByTestId('Medal lift-set-1-medal')).toBeVisible();
+});
+
+test('medals stay visible on screen when a refocus re-check fails on a patchy connection', async ({
+	page,
+	userData
+}) => {
+	await createExercises(userData.userId, [{ name: 'Focus lift', targetMuscleGroup: 'Chest' }]);
+	const focusLift = await prisma.exercise.findFirstOrThrow({ where: { userId: userData.userId, name: 'Focus lift' } });
+	await seedPriorWorkout(userData.userId, daysAgo(3), [
+		{ exerciseId: focusLift.id, name: focusLift.name, sets: [{ reps: 5, load: 100, RIR: 1 }] }
+	]);
+
+	await startBlankWorkout(page);
+	await waitForRecordBests(page, () => quickAdd(page, ['Focus lift']));
+
+	await page.locator('[id="Focus\\ lift-set-1-load"]').fill('110');
+	await page.locator('[id="Focus\\ lift-set-1-reps"]').fill('5');
+	await page.locator('[id="Focus\\ lift-set-1-RIR"]').fill('1');
+	await page.getByTestId('Focus lift-set-1-action').click();
+	await expect(page.getByTestId('Focus lift-set-1-medal')).toBeVisible();
+
+	// Make subsequent recordBests calls fail (including auto-retry)
+	let failedCalls = 0;
+	await page.context().route(RECORD_BESTS_RE, async (route) => {
+		failedCalls += 1;
+		await route.fulfill({ status: 500, body: 'server hiccup' });
+	});
+
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect.poll(() => failedCalls).toBeGreaterThanOrEqual(2);
+	await expect(page.getByTestId('Focus lift-set-1-medal')).toBeVisible();
+	await page.context().unroute(RECORD_BESTS_RE);
 });

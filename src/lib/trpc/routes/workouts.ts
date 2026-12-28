@@ -52,7 +52,7 @@ import { userWeightSets } from '$lib/server/weightSets';
 import { z } from 'zod';
 import { blockMembershipForWorkoutInTx, lifecycleTestHooks, reconcileActiveBlock } from '$lib/server/blockLifecycle';
 import { ROUTINES_TRANSACTION_OPTIONS } from '$lib/server/blockCache';
-import { getWorkoutRecordBests } from '$lib/server/workoutRecordBests';
+import { countCommittedWorkoutRecords, getWorkoutRecordBests } from '$lib/server/workoutRecordBests';
 
 /** What an app version too old to name its routine is told: reopening loads the current version */
 
@@ -387,7 +387,8 @@ async function alreadySavedWorkout(userId: string, workoutId: string) {
 		message: 'Workout saved already',
 		workoutId,
 		alreadySaved: true,
-		savedOutsideBlock: false
+		savedOutsideBlock: false,
+		committedNewRecords: null as number | null
 	};
 }
 
@@ -1066,11 +1067,18 @@ export const workouts = t.router({
 			}
 			throw error;
 		}
+		let committedNewRecords: number | null = null;
+		try {
+			committedNewRecords = await countCommittedWorkoutRecords(ctx.userId, workout.id as string, input.timeZone);
+		} catch {
+			committedNewRecords = null;
+		}
 		return {
 			message: 'Workout created successfully',
 			workoutId: workout.id as string,
 			alreadySaved: false,
-			savedOutsideBlock
+			savedOutsideBlock,
+			committedNewRecords
 		};
 	}),
 

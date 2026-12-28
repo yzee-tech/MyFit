@@ -301,7 +301,7 @@ export function hasInvalidTickedDraftSet(
 				return true;
 			}
 			for (const ms of rawSet.miniSets) {
-				if (ms.completed || ms.reps !== undefined || ms.RIR !== undefined || ms.load !== undefined) {
+				if (ms.completed) {
 					if (!isValidInt4(ms.reps) || !isValidInt4(ms.RIR) || !isValidCanonicalLoad(ms.load, ex.weightUnit)) {
 						return true;
 					}

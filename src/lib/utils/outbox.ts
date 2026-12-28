@@ -130,6 +130,22 @@ export type FailureKind = 'waiting' | 'signIn' | 'refused';
  * later (the id makes that safe); 401 means signed out; any other answer is a refusal. A zod refusal
  * after an app update is told as such, and a time too far ahead (marked futureTime) as one to fix
  */
+function isZodIssueList(msg: string): boolean {
+	if (!msg.startsWith('[')) return false;
+	try {
+		const parsed: unknown = JSON.parse(msg);
+		return (
+			Array.isArray(parsed) &&
+			parsed.length > 0 &&
+			parsed.every(
+				(item) => item !== null && typeof item === 'object' && typeof (item as { code?: unknown }).code === 'string'
+			)
+		);
+	} catch {
+		return false;
+	}
+}
+
 export function classifyFailure(error: unknown): { kind: FailureKind; reason: string; fixTimes?: true } {
 	const e = error as {
 		shape?: { message?: string; data?: { code?: string; httpStatus?: number } } | null;
@@ -164,7 +180,7 @@ export function classifyFailure(error: unknown): { kind: FailureKind; reason: st
 	}
 	if (code === 'BAD_REQUEST') {
 		const msg = (e?.shape?.message || e?.message || '').trim();
-		const isZodPayload = !msg || msg.startsWith('[');
+		const isZodPayload = !msg || isZodIssueList(msg);
 		return {
 			kind: 'refused',
 			reason: isZodPayload ? 'This workout needs a newer version of the app' : msg

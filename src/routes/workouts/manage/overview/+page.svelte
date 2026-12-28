@@ -127,6 +127,7 @@
 
 	async function saveWorkout() {
 		if (savingWorkout) return;
+		const claimedRecords = !editing ? totalNewRecords : 0;
 		let createData;
 		try {
 			createData = preProcessSetData();
@@ -145,7 +146,7 @@
 		if (!editing) liveRecords.invalidateForSubmit();
 
 		// A workout is a record of what was done: it never changes its routine (My routines does)
-		await submitWorkout(createData);
+		await submitWorkout(createData, claimedRecords);
 	}
 
 	/**
@@ -190,12 +191,13 @@
 		return true;
 	}
 
-	async function submitWorkout(createData: CreateData) {
+	async function submitWorkout(createData: CreateData, claimedRecords = 0) {
 		savingWorkout = true;
 		// The times this Save sends: a refusal is about these, even if the draft is changed before it comes back
 		const submittedTimes = timesKey();
 		try {
 			let message;
+			let reconciliationNote: string | undefined;
 			// A new blank workout (e.g. with a trainer) can be kept as a routine
 			let blankWorkoutId: string | null = null;
 			if (workoutRunes.editingWorkoutId === null) {
@@ -211,6 +213,16 @@
 					throw error;
 				}
 				message = created.message;
+				if (
+					claimedRecords > 0 &&
+					typeof created.committedNewRecords === 'number' &&
+					created.committedNewRecords !== claimedRecords
+				) {
+					reconciliationNote =
+						created.committedNewRecords === 0
+							? 'Saved with no new personal records after checking your latest history.'
+							: `${created.committedNewRecords} new ${created.committedNewRecords === 1 ? 'record' : 'records'} confirmed after checking your latest history.`;
+				}
 				const blank = !createData.workoutData.workoutOfMesocycle && !createData.workoutData.routineName;
 				if (blank && createData.workoutExercises.length > 0) blankWorkoutId = created.workoutId;
 			} else {
@@ -220,10 +232,11 @@
 				const workoutId = blankWorkoutId;
 				toast.success(message, {
 					duration: 10000,
+					...(reconciliationNote ? { description: reconciliationNote } : {}),
 					action: { label: 'Save as routine', onClick: () => goto(`/workouts/${workoutId}?saveAsRoutine`) }
 				});
 			} else {
-				toast.success(message);
+				toast.success(message, reconciliationNote ? { description: reconciliationNote } : undefined);
 			}
 			await invalidate('workouts:all');
 			workoutRunes.resetStores();
@@ -349,7 +362,7 @@
 			>
 				<RecordMedalIcon class="h-5 w-5 shrink-0" variant="star" />
 				<span class="mr-auto font-medium">
-					{totalNewRecords} potential new {totalNewRecords === 1 ? 'record' : 'records'}
+					{totalNewRecords} new {totalNewRecords === 1 ? 'record' : 'records'}
 				</span>
 				<span class="flex items-center gap-0.5 text-xs font-medium text-muted-foreground">
 					{recordsPeekOpen ? 'Hide' : 'Show'}
@@ -390,14 +403,14 @@
 					</ul>
 					<p class="mt-2 border-t pt-1.5 text-xs text-muted-foreground">
 						{#if !liveRecords.dashboardCutoffCovered}
-							Based on your history right now. Dashboard 7-day view wasn't checked because this phone's clock is ahead
-							of the server.
+							Based on your history. Dashboard 7-day view wasn't checked because this phone's clock is ahead of the
+							server.
 						{:else if anyProfileOnly && !anyDashboardOnly}
-							Based on your history right now. Profile updates after you save.
+							Based on your history. Profile updates after you save.
 						{:else if anyDashboardOnly && !anyProfileOnly}
-							Based on your history right now. Dashboard updates after you save.
+							Based on your history. Dashboard updates after you save.
 						{:else}
-							Based on your history right now. Profile and Dashboard update after you save.
+							Based on your history. Profile and Dashboard update after you save.
 						{/if}
 					</p>
 				</div>
