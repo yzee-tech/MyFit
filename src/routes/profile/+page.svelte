@@ -63,6 +63,7 @@
 	});
 
 	function formatCompactCount(num: number): string {
+		if (!Number.isFinite(num)) return '—';
 		const rounded = Math.round(num);
 		if (rounded >= 1_000_000) {
 			const m = rounded / 1_000_000;

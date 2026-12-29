@@ -6,7 +6,8 @@ import { prisma } from '../../src/lib/prisma';
 import { createCaller } from '../../src/lib/trpc/router';
 import {
 	dayKeyInTimeZone,
-	milestoneLadder,
+	formatPersonalRecordItem,
+	latestMilestone,
 	milestoneWalk,
 	nextMilestone,
 	repsMilestoneThresholdsCrossed,
@@ -208,14 +209,12 @@ test('the milestone shelf follows the lifetime totals and the ladders the dashbo
 	] as const;
 	for (const { counter, crossed, totals } of cases) {
 		for (const total of totals) {
-			const earned = milestoneLadder(counter, total);
-			expect(earned.at(-1) ?? null, `${counter} ${total}`).toBe(crossed(0, total));
+			const latest = latestMilestone(counter, total);
+			expect(latest, `${counter} ${total}`).toBe(crossed(0, total));
 			const next = nextMilestone(counter, total);
-			expect(next, `${counter} next after ${total}`).toBeGreaterThan(total);
-			expect(
-				milestoneLadder(counter, next).filter((threshold) => threshold > total),
-				`${counter} ${total}`
-			).toEqual([next]);
+			expect(next, `${counter} next after ${total}`).not.toBeNull();
+			expect(next!, `${counter} next after ${total}`).toBeGreaterThan(total);
+			expect(latestMilestone(counter, next!), `${counter} ${total}`).toBe(next);
 		}
 	}
 
@@ -278,17 +277,11 @@ test('one workout can reach several milestones, each named after it, and pounds 
 		workoutExercises: [{ name: 'Squat', weightUnit: 'KG' as const, bodyweightFraction: null, sets: [set(reps, load)] }]
 	});
 	// Given newest first: the walk sorts them. The big workout passes 10k and 25k kg, and 1k and 2.5k reps, at once
-	const { totals, workoutIds } = milestoneWalk([workout('big', 2, 3000, 10), workout('small', 1, 1, 1)], 'KG');
+	const { totals, latestEarned } = milestoneWalk([workout('big', 2, 3000, 10), workout('small', 1, 1, 1)], 'KG');
 	expect(totals).toEqual({ workouts: 2, volumeKg: 30001, reps: 3001 });
-	expect([...workoutIds.volume]).toEqual([
-		[10000, 'big'],
-		[25000, 'big']
-	]);
-	expect([...workoutIds.reps]).toEqual([
-		[1000, 'big'],
-		[2500, 'big']
-	]);
-	expect([...workoutIds.workouts]).toEqual([]);
+	expect(latestEarned.volume).toEqual({ threshold: 25000, workoutId: 'big' });
+	expect(latestEarned.reps).toEqual({ threshold: 2500, workoutId: 'big' });
+	expect(latestEarned.workouts).toBeNull();
 
 	// 4535.9237 kg is 10,000 lb: summed in kg and shown in pounds it still reaches the 10,000 lb milestone
 	const { userId, caller } = await makeUser('LB');
@@ -313,4 +306,41 @@ test('a future-dated workout counts toward no medal, total or milestone', async 
 	expect(records.trophy.latestDayKey).toBe(utcDay(daysAgo(5)));
 	// Nine workouts so far: the future one would have been the 10th
 	expect(records.shelf.workouts).toEqual({ total: 9, earned: [], next: 10 });
+});
+
+test('extreme stored loads and inside-cap huge reps stay O(1) on Profile with no Infinity labels', async () => {
+	const { userId, caller } = await makeUser('LB');
+	const squat = await prisma.exercise.create({ data: { userId, name: 'Extreme squat', targetMuscleGroup: 'Chest' } });
+	// Earlier normal workout so subsequent workouts would otherwise try to award PRs
+	await logWorkout(userId, daysAgo(5), [{ exercise: squat, sets: [{ reps: 5, load: 100 }] }]);
+	// Inside-cap loads with INT4_MAX reps (previously allocated ~429k–43M milestone Map entries)
+	await logWorkout(userId, daysAgo(4), [{ exercise: squat, sets: [{ reps: 2_147_483_647, load: 100 }] }]);
+	await logWorkout(userId, daysAgo(3), [{ exercise: squat, sets: [{ reps: 2_147_483_647, load: 10_000 }] }]);
+	// Already-stored legacy load far above the new cap that overflows roundWeight(fromKg(x, 'LB'))
+	await logWorkout(userId, daysAgo(2), [{ exercise: squat, sets: [{ reps: 5, load: 1e307 }] }]);
+
+	const records = await caller.stats.profileRecords({ timeZone: 'UTC' });
+	expect(records.totals.workouts).toBe(4);
+	expect(Number.isFinite(records.shelf.volume.total)).toBe(true);
+	expect(Number.isFinite(records.shelf.reps.total)).toBe(true);
+	expect(records.shelf.volume.earned.length).toBeLessThanOrEqual(1);
+	expect(records.shelf.reps.earned.length).toBeLessThanOrEqual(1);
+
+	for (const group of records.groups) {
+		for (const ex of group.exercises) {
+			for (const medal of ex.medals) {
+				const fmt = formatPersonalRecordItem(medal.item, 'LB', ex.distanceUnit, true);
+				expect(fmt.valueText).not.toContain('Infinity');
+				expect(fmt.valueText).not.toContain('∞');
+				expect(fmt.prevText).not.toContain('Infinity');
+				expect(fmt.prevText).not.toContain('∞');
+			}
+		}
+	}
+
+	// Beyond safe-integer total: latestMilestone stays bounded and nextMilestone returns null (never stalls)
+	expect(latestMilestone('volume', Number.MAX_SAFE_INTEGER + 10_000_000)).not.toBeNull();
+	expect(nextMilestone('volume', Number.MAX_SAFE_INTEGER)).toBeNull();
+	expect(nextMilestone('volume', Number.POSITIVE_INFINITY)).toBeNull();
+	expect(latestMilestone('volume', Number.POSITIVE_INFINITY)).toBeNull();
 });

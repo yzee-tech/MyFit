@@ -112,6 +112,14 @@ test('what a failed send means: no answer, a server problem or a timeout is trie
 		kind: 'refused',
 		reason: 'This workout needs a newer version of the app'
 	});
+	expect(classifyFailure(trpcError('BAD_REQUEST', 400, 'Cap KG, set 1: load must be at most 10,000 kg'))).toEqual({
+		kind: 'refused',
+		reason: 'Cap KG, set 1: load must be at most 10,000 kg'
+	});
+	expect(classifyFailure(trpcError('BAD_REQUEST', 400, '[Gym] Press, set 1: load must be at most 10,000 kg'))).toEqual({
+		kind: 'refused',
+		reason: '[Gym] Press, set 1: load must be at most 10,000 kg'
+	});
 });
 
 test('the waits between tries: 5 s, 15 s, then every minute', () => {

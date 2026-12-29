@@ -23,7 +23,9 @@ export function fromKg(kg: number, unit: WeightUnit): number {
 
 /** Rounds away floating point noise from conversions, e.g. 29.999999 lb → 30 */
 export function roundWeight(value: number): number {
-	return Math.round(value * 100) / 100;
+	if (!Number.isFinite(value)) return value;
+	const scaled = value * 100;
+	return Number.isFinite(scaled) ? Math.round(scaled) / 100 : Math.round(value);
 }
 
 export function convertWeight(value: number, from: WeightUnit, to: WeightUnit): number {
