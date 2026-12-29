@@ -1465,9 +1465,13 @@ test('medals stay visible on screen when a refocus re-check fails on a patchy co
 	await expect.poll(() => failedCalls).toBeGreaterThanOrEqual(beforeOnline + 1);
 	await expect(page.getByTestId('Focus lift-set-1-medal')).toBeVisible();
 
-	// (b) Opening Finish on a bad connection and going back keeps medal on screen
+	// (b) Opening Finish on a bad connection, tapping Retry (failing), and going back keeps medal on screen
 	await page.getByRole('button', { name: 'Next' }).click();
 	await page.waitForURL(/\/workouts\/manage\/overview/);
+	await expect(page.getByTestId('finish-records-unavailable')).toBeVisible();
+	const beforeRetry = failedCalls;
+	await page.getByTestId('finish-records-retry').click();
+	await expect.poll(() => failedCalls).toBeGreaterThanOrEqual(beforeRetry + 1);
 	await expect(page.getByTestId('finish-records-unavailable')).toBeVisible();
 	await page.getByRole('button', { name: 'Previous' }).click();
 	await page.waitForURL(/\/workouts\/manage\/exercises/);

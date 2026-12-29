@@ -672,7 +672,7 @@ function createLiveRecords() {
 
 	return {
 		sync,
-		retry: () => forceRevalidate(true),
+		retry: () => forceRevalidate(true, true, false),
 		revalidate: () => forceRevalidate(true),
 		revalidateForFinish: () => forceRevalidate(true, true, false),
 		invalidateForSubmit: () => {

@@ -107,11 +107,13 @@ test('workouts.recordBests matches stats.profileRecords and stats.personalRecord
 	await logWorkout(userId, daysAgo(1, 10), [
 		{ exerciseId: squat.id, name: 'Old squat name', sets: [{ load: 100, reps: 5, RIR: 1 }] }
 	]);
-	await logWorkout(userId, daysAgo(0, 0, 10), [
+	const now = new Date();
+	const squatTodayAt = daysAgo(0, 0, 10);
+	const squatToday = squatTodayAt.getTime() >= now.getTime() ? new Date(now.getTime() - 15_000) : squatTodayAt;
+	await logWorkout(userId, squatToday, [
 		{ exerciseId: squat.id, name: squat.name, sets: [{ load: 110, reps: 5, RIR: 1 }] }
 	]);
 
-	const now = new Date();
 	const w1At = daysAgo(0, 0, 5);
 	const w2At = daysAgo(0, 0, 15);
 	const bench1 = w1At.getTime() >= now.getTime() ? new Date(now.getTime() - 20_000) : w1At;

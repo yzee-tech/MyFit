@@ -194,7 +194,7 @@ export function localDateKey(date: Date): string {
 }
 
 /** Effective rep cap (reps + RIR) for 1RM personal records only; warm-ups and suggestions stay uncapped */
-export const MAX_ONE_RM_RECORD_EFFECTIVE_REPS = 30;
+export const MAX_ONE_RM_RECORD_EFFECTIVE_REPS = 50;
 
 const EPSILON = 1e-6;
 

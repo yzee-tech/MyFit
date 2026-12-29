@@ -1288,7 +1288,7 @@ test('unfinished drop/myo-rep mini-sets do not suppress medals on other exercise
 	expect(hasInvalidTickedDraftSet([bench, curlWithInvalidTickedMini], measureOf)).toBe(true);
 });
 
-test('1RM records ignore sets with reps + RIR > 30 while keeping estimatedOneRepMax and other record types unchanged', () => {
+test('1RM records ignore sets with reps + RIR > 50 while keeping estimatedOneRepMax and other record types unchanged', () => {
 	// Warm-ups and training suggestions still get the underlying estimate
 	expect(estimatedOneRepMax(60, 300, 0)).not.toBeNull();
 
@@ -1297,7 +1297,7 @@ test('1RM records ignore sets with reps + RIR > 30 while keeping estimatedOneRep
 	]);
 	const dayKeyOf = dayKeyInTimeZone('UTC');
 
-	// 60 kg x 300 reps (effective reps 300 > 30): no 1RM record, still awards setVolume/sessionVolume/sessionReps
+	// 60 kg x 300 reps (effective reps 300 > 50): no 1RM record, still awards setVolume/sessionVolume/sessionReps
 	const highReps = makeWorkout('w2-high', new Date(Date.UTC(2026, 11, 3, 10, 0)), [
 		{ name: 'Bench', sets: [makeSet(60, 300, 0)] }
 	]);
@@ -1309,17 +1309,17 @@ test('1RM records ignore sets with reps + RIR > 30 while keeping estimatedOneRep
 	expect(highTypes).toContain('sessionVolume');
 	expect(highTypes).toContain('sessionReps');
 
-	// Boundary: 28 reps + 3 RIR = 31 (> 30) -> no 1RM record
-	const overBoundary = makeWorkout('w2-31', new Date(Date.UTC(2026, 11, 3, 10, 0)), [
-		{ name: 'Bench', sets: [makeSet(60, 28, 3)] }
+	// Boundary: 48 reps + 3 RIR = 51 (> 50) -> no 1RM record
+	const overBoundary = makeWorkout('w2-51', new Date(Date.UTC(2026, 11, 3, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(60, 48, 3)] }
 	]);
 	expect(
 		walkExercisePersonalRecords([prior, overBoundary], WINDOW, { dayKeyOf }).flatMap((r) => r.items.map((i) => i.type))
 	).not.toContain('1rm');
 
-	// Boundary: 28 reps + 2 RIR = 30 (<= 30) -> still awards 1RM record
-	const atBoundary = makeWorkout('w2-30', new Date(Date.UTC(2026, 11, 3, 10, 0)), [
-		{ name: 'Bench', sets: [makeSet(60, 28, 2)] }
+	// Boundary: 48 reps + 2 RIR = 50 (<= 50) -> still awards 1RM record
+	const atBoundary = makeWorkout('w2-50', new Date(Date.UTC(2026, 11, 3, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(60, 48, 2)] }
 	]);
 	expect(
 		walkExercisePersonalRecords([prior, atBoundary], WINDOW, { dayKeyOf }).flatMap((r) => r.items.map((i) => i.type))

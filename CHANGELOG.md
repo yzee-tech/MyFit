@@ -12,7 +12,7 @@ What changed in MyFit, newest first.
 ### Changed
 
 - If you log the same exercise again later on the very first day you ever did it and beat your earlier workout, that later improvement now counts as a personal record on the **Dashboard**, **Profile**, and live during workouts. Earlier workouts saved today count toward the live baseline as well, distance records compare and display with matching precision (down to single metres in `km` / `mi`), and editing a past workout stays quiet with no live medals or alerts.
-- Set loads are now capped at `10,000 kg` (`22,046 lb`, or level `10,000` for level machines) on entry and save (including edits of past workouts), with a clear message naming the set and unit. Profile milestones and personal-record calculations are also guarded so extreme historical totals or rep counts stay fast and never show `∞`.
+- Set loads are now capped at `10,000 kg` (`22,046 lb`, or level `10,000` for level machines) on entry and save (including edits of past workouts), with a clear message naming the set and unit. **1RM** personal records are capped at `50` effective reps (`reps + RIR`), leaving warm-ups and training suggestions unchanged, and Profile milestones and personal-record calculations are guarded so extreme historical totals or rep counts stay fast and never show `∞`.
 
 ## 2026-12-18: Profile now shows lifetime totals, milestones, and personal records
 
