@@ -193,6 +193,9 @@ export function localDateKey(date: Date): string {
 	return `${date.getFullYear()}-${month}-${day}`;
 }
 
+/** Effective rep cap (reps + RIR) for 1RM personal records only; warm-ups and suggestions stay uncapped */
+export const MAX_ONE_RM_RECORD_EFFECTIVE_REPS = 30;
+
 const EPSILON = 1e-6;
 
 function beats(next: number, prev: number): boolean {
@@ -677,7 +680,10 @@ function evaluateExerciseMetrics(
 	} | null = null;
 
 	for (const { set, setIndex: idx } of doneSets) {
-		const estimateKg = estimatedOneRepMax(set.load, set.reps, set.RIR, share);
+		const estimateKg =
+			set.reps + set.RIR <= MAX_ONE_RM_RECORD_EFFECTIVE_REPS
+				? estimatedOneRepMax(set.load, set.reps, set.RIR, share)
+				: null;
 		if (
 			estimateKg !== null &&
 			isDisplayableMassKg(estimateKg) &&

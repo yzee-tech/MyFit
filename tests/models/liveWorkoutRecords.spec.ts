@@ -1458,5 +1458,27 @@ test('medals stay visible on screen when a refocus re-check fails on a patchy co
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
 	await expect.poll(() => failedCalls).toBeGreaterThanOrEqual(2);
 	await expect(page.getByTestId('Focus lift-set-1-medal')).toBeVisible();
+
+	// (a) Reconnect ('online' event) with failing recordBests keeps medal on screen
+	const beforeOnline = failedCalls;
+	await page.evaluate(() => window.dispatchEvent(new Event('online')));
+	await expect.poll(() => failedCalls).toBeGreaterThanOrEqual(beforeOnline + 1);
+	await expect(page.getByTestId('Focus lift-set-1-medal')).toBeVisible();
+
+	// (b) Opening Finish on a bad connection and going back keeps medal on screen
+	await page.getByRole('button', { name: 'Next' }).click();
+	await page.waitForURL(/\/workouts\/manage\/overview/);
+	await expect(page.getByTestId('finish-records-unavailable')).toBeVisible();
+	await page.getByRole('button', { name: 'Previous' }).click();
+	await page.waitForURL(/\/workouts\/manage\/exercises/);
+	await expect(page.getByTestId('Focus lift-set-1-medal')).toBeVisible();
+
+	// (c) Adding a second exercise on a bad connection keeps first exercise's medal on screen
+	await createExercises(userData.userId, [{ name: 'Extra curl', targetMuscleGroup: 'Biceps' }]);
+	const beforeAdd = failedCalls;
+	await quickAdd(page, ['Extra curl']);
+	await expect.poll(() => failedCalls).toBeGreaterThanOrEqual(beforeAdd + 1);
+	await expect(page.getByTestId('Focus lift-set-1-medal')).toBeVisible();
+
 	await page.context().unroute(RECORD_BESTS_RE);
 });

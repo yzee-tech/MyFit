@@ -1287,3 +1287,41 @@ test('unfinished drop/myo-rep mini-sets do not suppress medals on other exercise
 	]);
 	expect(hasInvalidTickedDraftSet([bench, curlWithInvalidTickedMini], measureOf)).toBe(true);
 });
+
+test('1RM records ignore sets with reps + RIR > 30 while keeping estimatedOneRepMax and other record types unchanged', () => {
+	// Warm-ups and training suggestions still get the underlying estimate
+	expect(estimatedOneRepMax(60, 300, 0)).not.toBeNull();
+
+	const prior = makeWorkout('w1', new Date(Date.UTC(2026, 11, 2, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(60, 5, 1)] }
+	]);
+	const dayKeyOf = dayKeyInTimeZone('UTC');
+
+	// 60 kg x 300 reps (effective reps 300 > 30): no 1RM record, still awards setVolume/sessionVolume/sessionReps
+	const highReps = makeWorkout('w2-high', new Date(Date.UTC(2026, 11, 3, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(60, 300, 0)] }
+	]);
+	const highTypes = walkExercisePersonalRecords([prior, highReps], WINDOW, { dayKeyOf }).flatMap((r) =>
+		r.items.map((i) => i.type)
+	);
+	expect(highTypes).not.toContain('1rm');
+	expect(highTypes).toContain('setVolume');
+	expect(highTypes).toContain('sessionVolume');
+	expect(highTypes).toContain('sessionReps');
+
+	// Boundary: 28 reps + 3 RIR = 31 (> 30) -> no 1RM record
+	const overBoundary = makeWorkout('w2-31', new Date(Date.UTC(2026, 11, 3, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(60, 28, 3)] }
+	]);
+	expect(
+		walkExercisePersonalRecords([prior, overBoundary], WINDOW, { dayKeyOf }).flatMap((r) => r.items.map((i) => i.type))
+	).not.toContain('1rm');
+
+	// Boundary: 28 reps + 2 RIR = 30 (<= 30) -> still awards 1RM record
+	const atBoundary = makeWorkout('w2-30', new Date(Date.UTC(2026, 11, 3, 10, 0)), [
+		{ name: 'Bench', sets: [makeSet(60, 28, 2)] }
+	]);
+	expect(
+		walkExercisePersonalRecords([prior, atBoundary], WINDOW, { dayKeyOf }).flatMap((r) => r.items.map((i) => i.type))
+	).toContain('1rm');
+});

@@ -368,7 +368,8 @@ function createLiveRecords() {
 		names: string[],
 		outboxFp: string,
 		isAutoRetry = false,
-		preserveSnapshot = false
+		preserveSnapshot = false,
+		quietStatus = preserveSnapshot
 	) {
 		if (!browser || names.length === 0) {
 			status = names.length === 0 ? 'idle' : status;
@@ -385,12 +386,12 @@ function createLiveRecords() {
 		if (!isBrowserOnline()) {
 			cancelRetryTimer();
 			inFlightKey = null;
+			lastUnavailableReqKey = reqKey;
 			if (hasValidExisting) {
-				status = 'confirmed';
+				status = quietStatus ? 'confirmed' : 'unavailable';
 				return;
 			}
 			snapshot = null;
-			lastUnavailableReqKey = reqKey;
 			status = 'unavailable';
 			return;
 		}
@@ -401,7 +402,7 @@ function createLiveRecords() {
 		const seq = ++requestSeq;
 		inFlightKey = reqKey;
 		lastUnavailableReqKey = null;
-		if (!hasValidExisting) status = 'loading';
+		if (!hasValidExisting || !quietStatus) status = 'loading';
 
 		const now = new Date();
 		const dashboardWindow = personalRecordsWindow(now);
@@ -426,7 +427,7 @@ function createLiveRecords() {
 			if (!hasValidExisting) snapshot = null;
 			if (isBrowserOnline() && !autoRetryUsedForKey.has(reqKey)) {
 				autoRetryUsedForKey.add(reqKey);
-				if (!hasValidExisting) status = 'loading';
+				if (!hasValidExisting || !quietStatus) status = 'loading';
 				retryTimer = setTimeout(() => {
 					retryTimer = null;
 					const latestScope = buildScope(activeUserId, activePageHomeWeightUnit);
@@ -434,15 +435,15 @@ function createLiveRecords() {
 					const latestExercises = workoutRunes.workoutExercises;
 					if (!latestScope || !latestExercises) return;
 					if (latestScope.scopeKey !== scope.scopeKey || latestOutbox.fingerprint !== outboxFp) return;
-					void fetchSnapshot(latestScope, sortedNames, latestOutbox.fingerprint, true, preserveSnapshot);
+					void fetchSnapshot(latestScope, sortedNames, latestOutbox.fingerprint, true, preserveSnapshot, quietStatus);
 				}, AUTO_RETRY_DELAY_MS);
 				return;
 			}
+			lastUnavailableReqKey = reqKey;
 			if (hasValidExisting) {
-				status = 'confirmed';
+				status = quietStatus ? 'confirmed' : 'unavailable';
 				return;
 			}
-			lastUnavailableReqKey = reqKey;
 			status = 'unavailable';
 			return;
 		}
@@ -475,7 +476,7 @@ function createLiveRecords() {
 		status = 'confirmed';
 	}
 
-	function forceRevalidate(clearAutoRetry = true, preserveSnapshot = false) {
+	function forceRevalidate(clearAutoRetry = true, preserveSnapshot = false, quietStatus = preserveSnapshot) {
 		if (!browser) return;
 		const scope = buildScope(activeUserId, activePageHomeWeightUnit);
 		const exercises = workoutRunes.workoutExercises;
@@ -492,7 +493,7 @@ function createLiveRecords() {
 		} else {
 			invalidateInMemory(false);
 		}
-		void fetchSnapshot(scope, uniqueNames, outbox.fingerprint, false, preserveSnapshot);
+		void fetchSnapshot(scope, uniqueNames, outbox.fingerprint, false, preserveSnapshot, quietStatus);
 	}
 
 	/**
@@ -571,16 +572,12 @@ function createLiveRecords() {
 			const reqKey = `${scope.scopeKey}|${outbox.fingerprint}|${sortedNames.join('\u0001')}`;
 
 			if (hasMissingNames) {
-				if (
-					status === 'unavailable' &&
-					lastUnavailableReqKey === reqKey &&
-					!scopeChanged &&
-					!outboxChanged &&
-					!workoutChanged
-				) {
+				if (lastUnavailableReqKey === reqKey && !scopeChanged && !outboxChanged && !workoutChanged) {
+					if (validSnap) reconcileAlertsAndLiveRegion(evalResult.liveByExerciseIndex, exercises);
 					return;
 				}
-				void fetchSnapshot(scope, sortedNames, outbox.fingerprint);
+				if (validSnap) reconcileAlertsAndLiveRegion(evalResult.liveByExerciseIndex, exercises);
+				void fetchSnapshot(scope, sortedNames, outbox.fingerprint, false, validSnap, validSnap);
 				return;
 			}
 
@@ -653,16 +650,16 @@ function createLiveRecords() {
 	}
 
 	function handleOnline() {
-		forceRevalidate(true);
+		forceRevalidate(true, true, true);
 	}
 
 	function handleFocus() {
-		forceRevalidate(true, true);
+		forceRevalidate(true, true, true);
 	}
 
 	function handleVisibilityChange() {
 		if (!browser || document.visibilityState !== 'visible') return;
-		forceRevalidate(true, true);
+		forceRevalidate(true, true, true);
 	}
 
 	function handleStorage(event: StorageEvent) {
@@ -677,7 +674,7 @@ function createLiveRecords() {
 		sync,
 		retry: () => forceRevalidate(true),
 		revalidate: () => forceRevalidate(true),
-		revalidateForFinish: () => forceRevalidate(true),
+		revalidateForFinish: () => forceRevalidate(true, true, false),
 		invalidateForSubmit: () => {
 			invalidateInMemory(false);
 			status = 'idle';
